@@ -49,7 +49,7 @@ class CheckTest(unittest.TestCase):
 
     def test_bare_soil_has_no_green(self):
         result = sprout_check.analyse(pot_photo(), pot_photo(), self.roi)
-        self.assertEqual((result["green_px"], result["new_px"], result["blobs"]), (0, 0, []))
+        self.assertEqual((result["hit_px"], result["new_px"], result["blobs"]), (0, 0, []))
         self.assertGreater(result["bright"], 40)
 
     def test_new_sprout_found_with_zone(self):
@@ -80,12 +80,12 @@ class CheckTest(unittest.TestCase):
     def test_green_already_in_baseline_is_not_new(self):
         before = pot_photo([(505, 1355, 9, LEAF)])
         result = sprout_check.analyse(pot_photo([(505, 1355, 9, LEAF)]), before, self.roi)
-        self.assertGreater(result["green_px"], 0)
+        self.assertGreater(result["hit_px"], 0)
         self.assertEqual(result["blobs"], [])
 
     def test_green_outside_pot_is_ignored(self):
         result = sprout_check.analyse(pot_photo([(150, 500, 30, LEAF)]), pot_photo(), self.roi)
-        self.assertEqual(result["green_px"], 0)
+        self.assertEqual(result["hit_px"], 0)
 
     def test_dark_photo_is_dark(self):
         result = sprout_check.analyse(pot_photo(light=0.2), None, self.roi)
@@ -132,7 +132,7 @@ class WatchTest(unittest.TestCase):
 
     @staticmethod
     def seen(*zones, bright=70):
-        return {"ok": True, "bright": bright, "green_px": 10 * len(zones), "new_px": 10 * len(zones),
+        return {"ok": True, "bright": bright, "hit_px": 10 * len(zones), "new_px": 10 * len(zones),
                 "blobs": [{"px": 10, "zone": z} for z in zones]}
 
     def test_first_bright_photo_becomes_baseline(self):

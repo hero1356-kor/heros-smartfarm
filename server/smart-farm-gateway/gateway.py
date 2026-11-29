@@ -6,7 +6,7 @@
 - 기록을 보는 웹 페이지와 JSON(/api/latest, /api/history, /api/events)을 낸다.
 - 지금 키우는 식물(종류, 이름, 시작일, 메모)을 /api/plant 로 읽고 바꾼다.
 - 조명 예약(몇 시부터 몇 시까지)에 맞춰 Tapo 플러그를 켜고 끈다 (light.py, /api/light).
-- 아이폰 카메라 원본을 15분마다 한 장 timelapse/ 에 저장한다 (timelapse.py, /api/timelapse).
+- 아이폰 카메라 원본을 15분마다 한 장 timelapse/ 에 저장한다 (timelapse.py, /api/timelapse, 보기 /timelapse).
 
 표준 라이브러리만 쓴다. 설정은 같은 폴더의 .env (없으면 기본값).
 실행: python3 -u gateway.py
@@ -32,7 +32,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from light import LightController, command_runner  # noqa: E402
 from timelapse import Saver, interval_minutes, is_jpeg  # noqa: E402
-from sprout import SproutWatch, check_runner, save_temp_jpeg  # noqa: E402
+from sprout import SproutWatch, check_runner, observed_stage, save_temp_jpeg  # noqa: E402
+from bloom import BloomAlarm, expected_date, flower_window_open  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
 
@@ -74,6 +75,8 @@ TIMELAPSE_STALE_MS = 8000
 TIMELAPSE_TICK_SECONDS = 20
 # 싹 감지: 몇 분마다 사진을 보고 새 초록 점이 이어지면 한 번 알린다. 0이면 끈다
 SPROUT_MINUTES = int(ENV.get("FARM_SPROUT_MINUTES", "5") or "0")
+# 꽃 확인: 몇 분마다 사진을 보고 붉은 꽃을 찾는다. 0이면 끈다. 알림은 예상일 2주 전부터만 보낸다
+FLOWER_MINUTES = int(ENV.get("FARM_FLOWER_MINUTES", "10") or "0")
 # Pillow가 있는 파이썬 (예: 다른 프로젝트 venv의 bin/python). 비우면 게이트웨이와 같은 파이썬
 IMAGE_PYTHON = ENV.get("FARM_IMAGE_PYTHON") or sys.executable
 STATE_DIR = HERE / "state"
@@ -274,6 +277,8 @@ MONITOR = None
 LIGHT = None
 TIMELAPSE = None
 SPROUT = None
+BLOOM = None
+FLOWER = None
 
 
 def adopt_alerts(states, data):
@@ -430,6 +435,49 @@ def sprout_loop():
         stop_event.wait(SPROUT_MINUTES * 60)
 
 
+def bloom_loop():
+    """꽃 예상일은 날짜만 보므로 한 시간마다 확인하면 충분하다."""
+    while not stop_event.is_set():
+        try:
+            BLOOM.check(load_plant())
+        except Exception:
+            log.exception("꽃 예상일 확인 실패")
+        stop_event.wait(3600)
+
+
+def flower_loop():
+    """꽃 확인: 시작일부터 사진을 보고 붉은 덩어리를 찾는다. 알림은 예상일 2주 전부터 보낸다.
+    확인과 알림이 끝나면 더 보지 않는다."""
+    while not stop_event.is_set():
+        try:
+            plant = load_plant()
+            if expected_date(plant.get("started_on"), plant.get("preset")) and not FLOWER.done():
+                jpeg = fetch_fresh_jpeg()
+                if jpeg:
+                    allowed = flower_window_open(plant["started_on"], plant["preset"], datetime.now(KST).date())
+                    FLOWER.check(save_temp_jpeg(STATE_DIR / "flower", jpeg), plant["started_on"], may_alert=allowed,
+                                 refresh_hours=None if allowed else 24)   # 알림 기간 전에는 기준 사진을 하루마다 새로
+        except Exception:
+            log.exception("꽃 확인 실패")
+        stop_event.wait(FLOWER_MINUTES * 60)
+
+
+def observed_payload():
+    """사진으로 확인된 상태. 웹의 식물 그림이 이것을 우선해서 쓴다."""
+    plant = load_plant()
+    sprout = SPROUT.status()
+    flower = FLOWER.status()
+    expected = expected_date(plant.get("started_on"), plant.get("preset"))
+    # 그림의 "꽃"은 알림 기간에 확인된 꽃만 쓴다 (그 전의 붉은 점은 줄기·잎일 수 있다)
+    return {
+        "stage": observed_stage(sprout, flower if flower.get("alerted") else None),
+        "sprout": dict(sprout, enabled=SPROUT_MINUTES > 0),
+        "flower": dict(flower, enabled=FLOWER_MINUTES > 0),
+        "expected": expected.isoformat() if expected else None,
+        "window_open": flower_window_open(plant.get("started_on"), plant.get("preset"), datetime.now(KST).date()),
+    }
+
+
 # ---------- 웹 ----------
 def history(hours):
     hours = max(1, min(hours, 24 * 14))
@@ -470,13 +518,9 @@ class Handler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(url.query)
         try:
             if url.path in ("/", "/index.html"):
-                body = (HERE / "dashboard.html").read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self.send_html("dashboard.html")
+            elif url.path in ("/timelapse", "/timelapse/"):
+                self.send_html("timelapse.html")
             elif url.path == "/api/latest":
                 self.send_json(MONITOR.snapshot())
             elif url.path == "/api/history":
@@ -493,12 +537,37 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(LIGHT.snapshot())
             elif url.path == "/api/timelapse":
                 self.send_json(TIMELAPSE.status())
+            elif url.path == "/api/timelapse/frames":
+                day = query.get("day", [""])[0] or None
+                self.send_json(TIMELAPSE.frames(day))
+            elif url.path.startswith("/api/timelapse/file/"):
+                name = urllib.parse.unquote(url.path[len("/api/timelapse/file/"):])
+                path = TIMELAPSE.frame_path(name)
+                if path is None:
+                    self.send_json({"error": "없는 사진이에요"}, 404)
+                else:
+                    self.send_bytes(path.read_bytes(), "image/jpeg", "public, max-age=86400")
+            elif url.path == "/api/observed":
+                self.send_json(observed_payload())
+            elif url.path == "/api/bloom":
+                self.send_json(BLOOM.status(load_plant()))
             elif url.path == "/api/sprout":
                 self.send_json(dict(SPROUT.status(), enabled=SPROUT_MINUTES > 0, every_minutes=SPROUT_MINUTES))
             else:
                 self.send_json({"error": "없는 주소예요"}, 404)
         except ValueError:
             self.send_json({"error": "숫자를 확인해 주세요"}, 400)
+
+    def send_bytes(self, body, content_type, cache):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", cache)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_html(self, filename):
+        self.send_bytes((HERE / filename).read_bytes(), "text/html; charset=utf-8", "no-store")
 
     def send_camera(self):
         if not CAMERA_SNAPSHOT_URL:
@@ -559,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
             notify("plant", "키우는 식물을 바꿨어요: {} ({})".format(plant["name"], started))
         if before["started_on"] != plant["started_on"]:
             SPROUT.reset(plant["started_on"])   # 새로 심었으면 싹 감지도 처음부터
+            FLOWER.reset(plant["started_on"])
+        BLOOM.check(plant)
         return plant
 
     def post_sprout_reset(self, body):
@@ -568,7 +639,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DB, MONITOR, LIGHT, TIMELAPSE, SPROUT
+    global DB, MONITOR, LIGHT, TIMELAPSE, SPROUT, BLOOM, FLOWER
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     DB = db_connect()
     MONITOR = Monitor()
@@ -582,6 +653,14 @@ def main():
     SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, str(HERE / "sprout_check.py"), sprout_env), notify)
     if SPROUT_MINUTES > 0:
         threading.Thread(target=sprout_loop, name="farm-sprout", daemon=True).start()
+    flower_env = {"FARM_BLOOM_ROI": ENV["FARM_BLOOM_ROI"]} if ENV.get("FARM_BLOOM_ROI") else {}
+    FLOWER = SproutWatch(STATE_DIR / "flower",
+                         check_runner(IMAGE_PYTHON, str(HERE / "sprout_check.py"), flower_env, extra_args=("--red",)),
+                         notify, kind="flower", label="꽃이 핀 것 같아요")
+    if FLOWER_MINUTES > 0:
+        threading.Thread(target=flower_loop, name="farm-flower", daemon=True).start()
+    BLOOM = BloomAlarm(STATE_DIR / "bloom.json", notify)
+    threading.Thread(target=bloom_loop, name="farm-bloom", daemon=True).start()
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     server.daemon_threads = True
 

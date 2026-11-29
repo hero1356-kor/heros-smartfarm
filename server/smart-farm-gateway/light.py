@@ -1,7 +1,10 @@
 """조명 예약: 정한 시각에 플러그를 켜고 끈다 ("몇 시부터 몇 시까지").
 
 - 예약은 state/light.json에 저장한다. 처음에는 꺼 둔 상태(enabled false)라 아무것도 하지 않는다.
-- 요일(0=일 ... 6=토)을 고를 수 있다. 요일은 켜지는 날 기준이라, 자정을 넘기는 예약은 다음 날 새벽까지 이어진다.
+- 시간대(rules)를 여러 개 둘 수 있다. 시간대마다 요일(0=일 ... 6=토)과 켜는·끄는 시각이 있다 (예: 평일 06시, 주말 08시).
+  한 요일은 한 시간대에만 들어간다. 어느 시간대에도 없는 요일은 켜지 않는다.
+  요일은 켜지는 날 기준이라, 자정을 넘기는 시간대는 다음 날 새벽까지 이어진다.
+- 예전 형식(on, off, days 하나)으로 저장한 예약은 시간대 하나로 읽는다.
 - 켜야 하는지 꺼야 하는지가 바뀌는 때(예약 시각, 예약 저장, 게이트웨이 시작)에만 명령을 보낸다.
   그래서 직접 바꾼 상태는 다음 예약 시각까지 그대로 둔다.
 - 예약 명령이 실패하면 처음 5분은 1분마다, 그 뒤로는 5분마다 다시 보내고, 5분 넘게 안 되면 알린다.
@@ -44,13 +47,33 @@ def validate_days(value):
     return sorted(set(value))
 
 
-def validate_schedule(body):
-    if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
-        raise ValueError("형식이 잘못됐어요")
+def validate_rule(body):
     on, off = str(body.get("on", "")), str(body.get("off", ""))
     if minutes(on) == minutes(off):
         raise ValueError("켜는 시각과 끄는 시각이 같아요")
-    return {"enabled": body["enabled"], "on": on, "off": off, "days": validate_days(body.get("days"))}
+    return {"on": on, "off": off, "days": validate_days(body.get("days"))}
+
+
+def validate_schedule(body):
+    """{"enabled", "rules": [{"days", "on", "off"}]}. rules가 없으면 예전 형식 하나로 읽는다.
+
+    예전 화면과 기록을 위해 첫 시간대의 on, off와 모든 요일(days)도 함께 돌려준다.
+    """
+    if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+        raise ValueError("형식이 잘못됐어요")
+    raw = body.get("rules")
+    if raw is None:
+        raw = [body]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 7 or not all(isinstance(item, dict) for item in raw):
+        raise ValueError("시간대는 1개에서 7개까지예요")
+    if body.get("rules") is not None and any(item.get("days") is None for item in raw):
+        raise ValueError("시간대마다 요일을 골라 주세요")
+    rules = [validate_rule(item) for item in raw]
+    used = [day for rule in rules for day in rule["days"]]
+    if len(used) != len(set(used)):
+        raise ValueError("한 요일은 한 시간대에만 넣을 수 있어요")
+    return {"enabled": body["enabled"], "rules": rules,
+            "on": rules[0]["on"], "off": rules[0]["off"], "days": sorted(used)}
 
 
 def day_index(when):
@@ -58,20 +81,29 @@ def day_index(when):
     return (when.weekday() + 1) % 7
 
 
-def is_on(schedule, day, minute):
-    """그 요일 그 시각(0~1439분)에 켜져 있어야 하는지. 끄는 시각이 더 이르면 자정을 넘긴다."""
-    on, off = minutes(schedule["on"]), minutes(schedule["off"])
-    days = schedule["days"]
+def rules_of(schedule):
+    return schedule.get("rules") or [schedule]
+
+
+def rule_on(rule, day, minute):
+    """그 시간대 하나가 그 요일 그 시각에 켜져 있어야 하는지. 끄는 시각이 더 이르면 자정을 넘긴다."""
+    on, off = minutes(rule["on"]), minutes(rule["off"])
+    days = rule["days"]
     if on < off:
         return day in days and on <= minute < off
     return (day in days and minute >= on) or ((day - 1) % 7 in days and minute < off)
+
+
+def is_on(schedule, day, minute):
+    """그 요일 그 시각(0~1439분)에 켜져 있어야 하는지. 어느 시간대든 해당하면 켠다."""
+    return any(rule_on(rule, day, minute) for rule in rules_of(schedule))
 
 
 def next_change(schedule, when):
     """켜짐/꺼짐이 다음에 바뀌는 때. {"at", "on", "day", "in_days"} 또는 None."""
     today, now_minute = day_index(when), when.hour * 60 + when.minute
     current = is_on(schedule, today, now_minute)
-    edges = sorted({minutes(schedule["on"]), minutes(schedule["off"])})
+    edges = sorted({minutes(rule[key]) for rule in rules_of(schedule) for key in ("on", "off")})
     for ahead in range(8):
         day = (today + ahead) % 7
         for edge in edges:
@@ -83,8 +115,25 @@ def next_change(schedule, when):
     return None
 
 
-def duration_hours(schedule):
-    return ((minutes(schedule["off"]) - minutes(schedule["on"])) % 1440) / 60
+def last_edge(schedule, when, state):
+    """지금의 상태(state)가 시작된 시각 "HH:MM". 알림 문구에 쓴다."""
+    day, minute = day_index(when), when.hour * 60 + when.minute
+    for _ in range(8 * 1440):
+        before_day, before = (day, minute - 1) if minute else ((day - 1) % 7, 1439)
+        if is_on(schedule, before_day, before) != state:
+            break
+        day, minute = before_day, before
+    return "%02d:%02d" % divmod(minute, 60)
+
+
+def duration_hours(schedule, day=None):
+    """한 시간대의 켜는 시간(시간 단위). day를 주면 그 요일의 시간대, 없는 요일이면 0."""
+    rules = rules_of(schedule)
+    if day is not None:
+        rules = [rule for rule in rules if day in rule.get("days", ALL_DAYS)]
+        if not rules:
+            return 0
+    return ((minutes(rules[0]["off"]) - minutes(rules[0]["on"])) % 1440) / 60
 
 
 def command_runner(python, script, extra_env, timeout=25):
@@ -158,7 +207,7 @@ class LightController:
                     target = self.pending
                     if self._send(target):
                         self.pending = None
-                        edge = self.schedule["on" if target else "off"]
+                        edge = last_edge(self.schedule, self.now(), target)
                         self.notify("light_switch", "조명을 {} (예약 {})".format("켰어요" if target else "껐어요", edge),
                                     telegram=False)
                     else:
@@ -227,7 +276,7 @@ class LightController:
             return {
                 "configured": self.configured,
                 "schedule": dict(self.schedule),
-                "hours": duration_hours(self.schedule),
+                "hours": duration_hours(self.schedule, day_index(self.now())),
                 "desired": self.want,
                 "next": upcoming,
                 "manual": self.manual,

@@ -220,10 +220,82 @@ class ControllerTest(unittest.TestCase):
         f.controller(self.tmp.name).set_schedule({"enabled": True, "on": "06:00", "off": "18:00"})
         again = f.controller(self.tmp.name)
         self.assertEqual(again.snapshot()["schedule"],
-                         {"enabled": True, "on": "06:00", "off": "18:00", "days": light.ALL_DAYS})
+                         {"enabled": True, "on": "06:00", "off": "18:00", "days": light.ALL_DAYS,
+                          "rules": [{"on": "06:00", "off": "18:00", "days": light.ALL_DAYS}]})
         f.calls.clear()
         again.tick()                                 # 다시 켜지면 예약대로 맞춘다
         self.assertEqual(f.calls, ["on"])
+
+
+WEEK = {"enabled": True, "rules": [{"days": [1, 2, 3, 4, 5], "on": "06:00", "off": "22:00"},
+                                   {"days": [0, 6], "on": "08:00", "off": "22:00"}]}
+
+
+class WeekRuleTest(unittest.TestCase):
+    """평일 06시, 주말 08시처럼 요일마다 다른 시간."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_each_day_follows_its_own_rule(self):
+        s = light.validate_schedule(WEEK)
+        self.assertEqual(s["days"], light.ALL_DAYS)
+        for day in range(7):
+            weekend = day in (0, 6)
+            self.assertEqual(light.is_on(s, day, 7 * 60), not weekend, day)   # 07시: 평일만 켜짐
+            self.assertTrue(light.is_on(s, day, 8 * 60), day)
+            self.assertFalse(light.is_on(s, day, 22 * 60), day)
+            self.assertEqual(light.duration_hours(s, day), 14 if weekend else 16)
+
+    def test_next_change_crosses_into_the_weekend(self):
+        s = light.validate_schedule(WEEK)
+        f = Fake()
+        f.set_time("23:00", day=27)                                           # 금요일 밤
+        self.assertEqual(light.next_change(s, f.dt), {"at": "08:00", "on": True, "day": 6, "in_days": 1})
+        f.set_time("23:00", day=29)                                           # 일요일 밤
+        self.assertEqual(light.next_change(s, f.dt), {"at": "06:00", "on": True, "day": 1, "in_days": 1})
+
+    def test_controller_switches_at_weekend_and_weekday_times(self):
+        f = Fake("05:00", plug_on=False)
+        c = f.controller(self.tmp.name)
+        f.set_time("05:00", day=28)                                           # 토요일 새벽
+        c.set_schedule(WEEK)
+        self.assertFalse(f.on)
+        for hhmm, day, expected in [("06:00", 28, False), ("07:59", 28, False), ("08:00", 28, True),
+                                    ("22:00", 28, False), ("06:00", 30, True), ("22:00", 30, False)]:
+            f.set_time(hhmm, day=day)
+            f.mono += 15
+            c.tick()
+            self.assertEqual(f.on, expected, (hhmm, day))
+        messages = [a[1] for a in f.alerts]
+        self.assertIn("조명을 켰어요 (예약 08:00)", messages)
+        self.assertIn("조명을 켰어요 (예약 06:00)", messages)
+
+    def test_day_without_a_rule_stays_off(self):
+        s = light.validate_schedule({"enabled": True, "rules": [{"days": [1], "on": "06:00", "off": "22:00"}]})
+        self.assertFalse(light.is_on(s, 0, 12 * 60))
+        self.assertEqual(light.duration_hours(s, 0), 0)
+
+    def test_overnight_rule_next_to_another(self):
+        s = light.validate_schedule({"enabled": True, "rules": [{"days": [5], "on": "20:00", "off": "07:00"},
+                                                                {"days": [6], "on": "08:00", "off": "12:00"}]})
+        self.assertTrue(light.is_on(s, 6, 6 * 60))                            # 금요일 몫이 토요일 새벽까지
+        self.assertFalse(light.is_on(s, 6, 7 * 60 + 30))
+        self.assertTrue(light.is_on(s, 6, 9 * 60))
+
+    def test_bad_rules_are_rejected(self):
+        ok = {"days": [1], "on": "06:00", "off": "22:00"}
+        for rules in [[], [ok, dict(ok)], [dict(ok, days=[])], [{"on": "06:00", "off": "22:00"}],
+                      [dict(ok, off="06:00")], "x", [ok] * 8]:
+            with self.assertRaises(ValueError, msg=repr(rules)):
+                light.validate_schedule({"enabled": True, "rules": rules})
+
+    def test_week_rules_survive_restart(self):
+        f = Fake("12:00")
+        f.controller(self.tmp.name).set_schedule(WEEK)
+        again = f.controller(self.tmp.name).snapshot()["schedule"]
+        self.assertEqual([r["on"] for r in again["rules"]], ["06:00", "08:00"])
 
 
 class PlugProgramTest(unittest.TestCase):

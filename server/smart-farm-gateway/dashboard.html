@@ -3,37 +3,50 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <title>Hero's SmartFarm</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%23D97757'%3E%3Cpath id='r' d='M47.6 50 L45.8 10 Q50 3 54.2 10 L52.4 50 Z'/%3E%3Cuse href='%23r' transform='rotate(45 50 50)'/%3E%3Cuse href='%23r' transform='rotate(90 50 50)'/%3E%3Cuse href='%23r' transform='rotate(135 50 50)'/%3E%3Cuse href='%23r' transform='rotate(180 50 50)'/%3E%3Cuse href='%23r' transform='rotate(225 50 50)'/%3E%3Cuse href='%23r' transform='rotate(270 50 50)'/%3E%3Cuse href='%23r' transform='rotate(315 50 50)'/%3E%3C/g%3E%3C/svg%3E">
-<script>
-  // 기본은 어두운 화면. 밝게를 고른 적이 있으면 그걸 쓴다 (깜빡임을 막으려고 맨 앞에서 정한다)
-  document.documentElement.dataset.theme = localStorage.getItem('farm.theme') === 'light' ? 'light' : 'dark';
-</script>
 <style>
-  /* Claude 색: 테라코타 오렌지, 따뜻한 아이보리, 깊은 잉크색 */
+  /* ===== 컴팩트 통일 기준 =====
+     간격: 카드 사이 8, 카드 안 12, 작은 간격 4
+     모서리: 카드 16 · 묶음 12 · 버튼 8 · 칩은 알약
+     높이: 버튼과 입력칸 32
+     글자: 11 · 13 · 15 · 20 · 28
+     버튼은 틈 없이 붙여 한 덩어리로 (구분선만), 주황은 옅은 면과 밑줄로만 */
   :root {
     --clay: #D97757;
     --clay-deep: #C15F3C;
+    --clay-text: #F2AD91;
+    --clay-fill: rgba(217, 119, 87, .18);
+    --clay-line: rgba(217, 119, 87, .65);
     --sage: #788C5D;
     --sky: #6A9BCC;
     --amber: #C9963A;
     --soil: #B5835A;
     --ivory: #FAF9F5;
     --ink: #141413;
-    --serif: "Tiempos Headline", "Copernicus", ui-serif, Georgia, "Nanum Myeongjo", "AppleMyungjo", serif;
-    --sans: "Styrene B", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
-  }
-  [data-theme="dark"] {
+    --sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    --fs-xs: 11px;
+    --fs-sm: 13px;
+    --fs-md: 15px;
+    --fs-lg: 20px;
+    --fs-xl: 28px;
+    --s1: 4px;
+    --s2: 8px;
+    --s3: 12px;
+    --r-card: 16px;
+    --r-group: 12px;
+    --r-ctl: 8px;
+    --h-ctl: 32px;
     color-scheme: dark;
-    --bg: #1F1E1D;
-    --surface: #262624;
-    --raised: #2E2D2A;
-    --text: #FAF9F5;
-    --ink-2: #E8E6DC;
-    --muted: #B0AEA5;
-    --line: #3A3936;
-    --track: #3A3936;
+    --bg: #1A1918;
+    --surface: #242321;
+    --raised: #2C2B28;
+    --text: #F5F4EE;
+    --ink-2: #E4E2D8;
+    --muted: #A7A59B;
+    --line: #393832;
+    --track: #393832;
     --clay-soft: #3A2A23;
     --warn-soft: #362C1A;
     --warn: #E9B866;
@@ -42,193 +55,287 @@
     --good: #A3B884;
     --eyebrow: var(--clay);
   }
-  [data-theme="light"] {
-    color-scheme: light;
-    --bg: #F0EEE6;
-    --surface: #FAF9F5;
-    --raised: #F4F2EA;
-    --text: #141413;
-    --ink-2: #3D3D3A;
-    --muted: #73726C;
-    --line: #E3E0D6;
-    --track: #E8E6DC;
-    --clay-soft: #F5E1D7;
-    --warn-soft: #FBEFD9;
-    --warn: #8A5A12;
-    --bad-soft: #F8E0D8;
-    --bad: #A63D1E;
-    --good: #5E7346;
-    --eyebrow: var(--clay-deep);
-  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 26px 22px 48px; }
+  body {
+    margin: 0;
+    background: radial-gradient(900px 400px at 0% -10%, #28211D 0%, transparent 60%), var(--bg);
+    background-attachment: fixed;
+    color: var(--text);
+    font: 400 var(--fs-md)/1.45 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: var(--s3) var(--s3) 32px; }
   [hidden] { display: none !important; }
   button { font: inherit; }
   :focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
 
   /* 머리 */
-  header.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .mark { width: 48px; height: 48px; flex: none; transition: transform 1.2s cubic-bezier(.2,.8,.2,1); }
+  header.top { display: flex; align-items: center; gap: var(--s2); flex-wrap: nowrap; padding: 0 var(--s1); }
+  .mark { width: 32px; height: 32px; flex: none; transition: transform 1.2s cubic-bezier(.2,.8,.2,1); }
   .mark g { fill: var(--clay); }
-  .brand h1 { font-family: var(--serif); font-weight: 500; font-size: 30px; letter-spacing: -0.02em; line-height: 1.15; margin: 0; }
+  .brand { min-width: 0; }
+  .brand h1 { font: 700 var(--fs-lg)/1.15 var(--sans); letter-spacing: -0.02em; margin: 0; white-space: nowrap; }
   .brand h1 em { font-style: normal; color: var(--clay); }
-  .brand p { margin: 1px 0 0; color: var(--muted); font-size: 13px; }
-  .top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-  .status { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 11px; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+  .brand p { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 0; }
+  .status { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line); font-size: var(--fs-xs); font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+  #sub { white-space: nowrap; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sage); }
-  .dot.off { background: var(--bad); }
+  .dot.off { background: #E5484D; }
   @media (prefers-reduced-motion: no-preference) {
     .dot:not(.off) { animation: breathe 2.4s ease-in-out infinite; }
-    @keyframes breathe { 0%,100% { box-shadow: 0 0 0 0 rgba(120,140,93,.5); } 50% { box-shadow: 0 0 0 6px rgba(120,140,93,0); } }
+    @keyframes breathe { 0%,100% { box-shadow: 0 0 0 0 rgba(120,140,93,.5); } 50% { box-shadow: 0 0 0 5px rgba(120,140,93,0); } }
   }
   @media (prefers-reduced-motion: reduce) { .mark { transition: none; } }
-  .icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; display: grid; place-items: center; }
-  .icon-btn:hover { border-color: var(--clay); }
-  .icon-btn svg { width: 16px; height: 16px; }
-
-  .banners { margin-top: 14px; }
-  .banner { padding: 11px 16px; border-radius: 14px; margin-bottom: 8px; font-weight: 500; display: flex; gap: 10px; align-items: center; }
+  .banners:not(:empty) { margin-top: var(--s2); }
+  .banner { padding: var(--s2) var(--s3); border-radius: var(--r-group); margin-bottom: var(--s1);
+    font-size: var(--fs-sm); font-weight: 600; display: flex; gap: var(--s2); align-items: center; }
   .banner::before { content: "✻"; }
   .banner.warn { background: var(--warn-soft); color: var(--warn); }
   .banner.bad { background: var(--bad-soft); color: var(--bad); }
 
-  /* 식물 카드: 왼쪽 카메라, 오른쪽 식물 정보와 지금 상태 */
-  .hero { display: grid; grid-template-columns: minmax(240px, 330px) minmax(0, 1fr); gap: 28px; margin: 18px 0 26px;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 26px; padding: 18px; }
-  @media (max-width: 720px) { .hero { grid-template-columns: 1fr; } .media { max-width: 360px; width: 100%; margin: 0 auto; } }
-  .media { position: relative; aspect-ratio: 9 / 16; border-radius: 20px; overflow: hidden; align-self: start;
+  /* 카드 공통 */
+  .hero, .light, .card, .events ol { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
+
+  /* 식물 카드: 왼쪽 사진, 오른쪽 이름·단계·지금 값·돌보는 법 (두 칸의 높이를 맞춘다) */
+  .hero { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s3); margin: var(--s2) 0 0; padding: var(--s3); }
+  .media { position: relative; aspect-ratio: 9 / 16; border-radius: var(--r-group); overflow: hidden; align-self: start;
     background: radial-gradient(circle at 50% 62%, var(--clay-soft), var(--raised) 75%); }
   .media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
   .media .fallback { position: absolute; inset: 0; display: grid; place-items: center; }
   .media .fallback svg { width: 78%; height: auto; }
-  .cam-badge { position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
-    border-radius: 999px; font-size: 12px; color: var(--ivory); background: rgba(20, 20, 19, .62);
-    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-  .cam-badge.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--clay); }
-  .cam-save { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px); padding: 3px 10px;
-    border-radius: 999px; font-size: 12px; color: var(--ivory); background: rgba(20, 20, 19, .62);
-    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .cam-badge, .cam-save { position: absolute; left: var(--s2); padding: 2px 8px; border-radius: 999px; max-width: calc(100% - 16px);
+    font-size: var(--fs-xs); font-weight: 600; color: var(--ivory); background: rgba(20, 20, 19, .62);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cam-badge { bottom: var(--s2); display: inline-flex; align-items: center; gap: 6px; }
+  .cam-save { top: var(--s2); }
+  .cam-badge, .cam-save { cursor: pointer; }
+  .cam-badge[data-open="true"], .cam-save[data-open="true"] { white-space: normal; overflow: visible; text-overflow: clip;
+    word-break: keep-all; overflow-wrap: break-word; line-height: 1.4; border-radius: var(--r-ctl); }
+  /* 사진 아래 점: 연결되면 초록(머리의 "연결됨"과 같음), 끊기면 빨강 */
+  .cam-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #E5484D; flex: none; }
+  .cam-badge.live::before { background: var(--sage); }
 
-  .info { padding: 6px 8px 6px 0; min-width: 0; }
-  .eyebrow { font-size: 12px; color: var(--eyebrow); letter-spacing: .03em; font-weight: 600; }
-  .info h2 { font-family: var(--serif); font-weight: 500; font-size: 32px; letter-spacing: -0.02em; margin: 2px 0 0; line-height: 1.2; }
-  .mini { display: inline-block; width: 1.2em; height: 1.2em; vertical-align: -0.2em; margin-right: 6px; }
+  .info { min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
+  .eyebrow { font-size: var(--fs-xs); font-weight: 600; color: var(--eyebrow); }
+  .info h2 { font: 700 var(--fs-xl)/1.1 var(--sans); letter-spacing: -0.02em; margin: 0; }
+  .mini { display: inline-block; width: 1em; height: 1em; vertical-align: -0.12em; margin-right: 6px; }
   .mini svg { width: 100%; height: 100%; display: block; }
-  .dday { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 12px; flex-wrap: wrap; }
-  .dday b { font-family: var(--serif); font-size: 42px; font-weight: 500; color: var(--clay); letter-spacing: -0.02em; line-height: 1.1; }
-  .dday span { color: var(--muted); font-size: 13px; }
-  .stages { display: grid; gap: 6px; margin-bottom: 18px; }
-  .stage { font-size: 12px; color: var(--muted); }
-  .stage i { display: block; height: 6px; border-radius: 3px; background: var(--track); margin-bottom: 4px; }
+  .dday { display: flex; align-items: baseline; gap: var(--s2); margin: var(--s1) 0 var(--s2); flex-wrap: wrap; }
+  .dday b { font: 700 var(--fs-lg)/1.15 var(--sans); color: var(--clay); font-variant-numeric: tabular-nums; }
+  .dday span { color: var(--muted); font-size: var(--fs-sm); }
+  .stages { display: grid; gap: 2px; margin: 0; }
+  .stage { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stage i { display: block; height: 4px; border-radius: 2px; background: var(--raised); margin-bottom: 2px; }
   .stage.done i { background: var(--sage); }
   .stage.now i { background: var(--clay); }
   .stage.now { color: var(--text); font-weight: 600; }
+  .now-head { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); margin: 0; }
 
-  .now-head { font-size: 12px; color: var(--muted); margin: 0 0 8px; letter-spacing: .03em; }
-  .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  /* 지금 값: 틈 없는 표 (1px 선) */
+  .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; margin: 0;
+    background: var(--line); border: 1px solid var(--line); border-radius: var(--r-group); overflow: hidden; }
   .stats .stat:nth-child(-n+3) { grid-column: span 2; }
   .stats .stat:nth-child(n+4) { grid-column: span 3; }
-  .stats .auto { grid-column: 1 / -1; margin: 0; display: flex; align-items: center; gap: 8px 14px; padding: 8px 14px; overflow: hidden; }
-  .stat { background: var(--raised); border-radius: 16px; padding: 11px 14px 10px; border-left: 3px solid var(--accent); }
-  .stat .k { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
-  .stat .v { font-family: var(--serif); font-size: 28px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .stat .u { font-family: var(--sans); font-size: 13px; color: var(--muted); margin-left: 3px; }
-  .stat .j { font-size: 12px; min-height: 1.4em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stats .auto { grid-column: 1 / -1; margin: 0; }
+  .stat { background: var(--raised); padding: var(--s2) var(--s3); min-width: 0; }
+  .stat .k { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; gap: var(--s2); }
+  .stat .v { font: 700 var(--fs-xl)/1.1 var(--sans); letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat .u { font: 600 var(--fs-sm)/1 var(--sans); color: var(--muted); margin-left: 2px; }
+  .stat .j { font-size: var(--fs-xs); color: var(--muted); min-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .stat .j.ok { color: var(--good); font-weight: 600; }
   .stat .j.off { color: var(--bad); font-weight: 600; }
-  .auto { background: var(--raised); border-radius: 16px; padding: 12px 14px; margin: 0 0 14px; border-left: 3px solid var(--accent, var(--sage)); }
-  .auto-head { display: flex; align-items: center; gap: 8px; flex: none; font-size: 12px; color: var(--muted); }
-  .chip { font-size: 12px; font-weight: 600; padding: 1px 10px; border-radius: 999px; background: var(--accent, var(--sage)); color: #fff; white-space: nowrap; }
-  .stats .auto .auto-reason { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stats .auto .auto-meta { margin: 0 0 0 auto; flex: none; white-space: nowrap; }
-  .auto-reason { font-size: 15px; margin-top: 6px; }
-  .auto-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .care { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 3px; font-size: 14px; color: var(--ink-2); }
+  .auto { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1) var(--s2); background: var(--raised); padding: var(--s2) var(--s3); min-width: 0; }
+  .auto-head { display: flex; align-items: center; gap: var(--s2); flex: none; font-size: var(--fs-xs); color: var(--muted); min-width: 0; }
+  .chip { font-size: var(--fs-xs); font-weight: 700; line-height: 1; padding: 4px 8px; border-radius: 999px;
+    background: var(--accent, var(--sage)); color: #fff; white-space: nowrap; }
+  .auto-reason { font-size: var(--fs-sm); font-weight: 600; min-width: 0; }
+  .auto-meta { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+
+  .care { list-style: none; margin: 0; padding: var(--s2) var(--s3); display: grid; gap: 2px; background: var(--raised);
+    border-radius: var(--r-group); font-size: var(--fs-sm); color: var(--ink-2); }
+  .care:empty { display: none; }
   .care li::before { content: "✻  "; color: var(--clay); }
 
-  .btn { font-size: 13px; padding: 6px 16px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
-  .btn:hover { border-color: var(--clay); }
-  .btn.primary { background: var(--clay); border-color: var(--clay); color: #fff; }
-  .plant-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 12px; margin-top: 12px; padding-top: 14px; border-top: 1px dashed var(--line); }
-  .plant-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-  .plant-form input, .plant-form select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; min-height: 38px; }
-  .plant-form .wide, .plant-form .actions { grid-column: 1 / -1; }
-  .plant-form .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .form-msg { font-size: 13px; color: var(--bad); }
+  /* 버튼: 높이 32, 붙여 쓰는 묶음은 모서리를 바깥쪽만 */
+  .btn { font-size: var(--fs-sm); font-weight: 600; height: var(--h-ctl); padding: 0 var(--s3); border-radius: var(--r-ctl);
+    border: 1px solid var(--line); background: var(--raised); color: var(--text); cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--clay-line); }
+  .btn.primary { background: var(--clay-fill); border-color: var(--clay-line); color: var(--clay-text); }
+  .form-msg { font-size: var(--fs-sm); color: var(--bad); }
 
-  /* 조명 예약 */
-  .light { background: var(--surface); border: 1px solid var(--line); border-radius: 26px; padding: 18px 22px 20px; margin: 0 0 26px; }
-  .light-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .light-head h2 { font-family: var(--serif); font-weight: 500; font-size: 22px; margin: 0; }
-  .lchip { font-size: 12px; font-weight: 600; padding: 2px 11px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
-  .lchip.on { background: var(--amber); border-color: var(--amber); color: #141413; }
+  /* 조명: 요일, 시각, 동작 버튼을 세 줄의 붙은 묶음으로 */
+  .light { margin: var(--s2) 0 0; padding: var(--s3); }
+  .light-head { display: flex; align-items: center; gap: var(--s2); }
+  .light-head h2 { font: 700 var(--fs-lg)/1.15 var(--sans); margin: 0; }
+  .lchip { font-size: var(--fs-xs); font-weight: 700; height: 20px; line-height: 18px; padding: 0 8px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .lchip.on { background: rgba(201, 150, 58, .12); border-color: rgba(201, 150, 58, .45); color: var(--amber); }
   .lchip.bad { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
-  .light-next { margin-left: auto; font-size: 13px; color: var(--muted); }
-  .light-time { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 6px 0 12px; }
-  .light-time b { font-family: var(--serif); font-weight: 500; font-size: 42px; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
-  .light-time span { color: var(--muted); font-size: 14px; }
+  .light-next { margin-left: auto; font-size: var(--fs-sm); color: var(--muted); }
+  .rules { display: flex; margin-top: var(--s2); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--raised); overflow-x: auto; }
+  .rules button { flex: 1 0 auto; height: var(--h-ctl); display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 var(--s2);
+    border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; font-size: var(--fs-xs); }
+  .rules button:first-child { border-left: 0; }
+  .rules button b { font-size: var(--fs-sm); font-weight: 700; }
+  .rules button[aria-pressed="true"] { background: var(--clay-fill); color: var(--clay-text); box-shadow: inset 0 -2px 0 var(--clay-line); }
+  .rules button[data-add] { flex: 0 0 auto; padding: 0 var(--s3); font-size: var(--fs-sm); font-weight: 700; }
+  .light-time { display: flex; align-items: baseline; gap: var(--s2); flex-wrap: wrap; margin: var(--s1) 0 var(--s2); }
+  .light-time b { font: 700 var(--fs-xl)/1.1 var(--sans); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .light-time span { color: var(--muted); font-size: var(--fs-sm); }
   .light.off .light-time b { color: var(--muted); }
-  .timeline { position: relative; height: 26px; border-radius: 13px; background: var(--raised); overflow: hidden; }
-  .timeline .seg-on { position: absolute; top: 0; bottom: 0; background: linear-gradient(90deg, var(--amber), var(--clay)); }
+  .timeline { position: relative; height: 10px; border-radius: 999px; background: var(--raised); overflow: hidden; }
+  .timeline .seg-on { position: absolute; top: 0; bottom: 0; background: rgba(201, 150, 58, .42); }
   .light.off .timeline .seg-on { background: var(--track); }
-  .timeline .now { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: var(--text); border-radius: 2px; }
-  .tl-labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .light-notes { margin: 10px 0 0; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .timeline .now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
+  .tl-wrap { position: relative; padding: 6px 0; }
+  .tl-wrap { cursor: ew-resize; touch-action: pan-y; }
+  .tl-handle { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: transparent; outline: none;
+    user-select: none; -webkit-user-select: none; }
+  .tl-handle:focus-visible { background: var(--text); }
+  .tl-labels { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .light-notes { margin: var(--s1) 0 0; display: grid; gap: 2px; font-size: var(--fs-sm); color: var(--muted); }
+  .light-notes:empty { display: none; }
   .light-notes .warn { color: var(--warn); }
   .light-notes .bad { color: var(--bad); }
-  .light-form { display: flex; align-items: flex-end; gap: 10px 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
-  .light-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-  .light-form input[type="time"] { font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-height: 38px; }
-  .light-form label.check { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--text); min-height: 38px; }
-  .light-form label.check input { width: 20px; height: 20px; accent-color: var(--clay); margin: 0; }
-  .light-form .btn { min-height: 38px; }
-  .light-form .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .light-form .right { margin-left: auto; }
-  .days { flex-basis: 100%; }
-  .days .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  .days .row { display: grid; grid-template-columns: repeat(7, minmax(0, 40px)); gap: 6px; }
-  .days button { height: 38px; padding: 0; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--ink-2); cursor: pointer; font-size: 14px; }
+
+  .light-form { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: var(--s2); column-gap: 0; margin-top: var(--s2); }
+  .light-form .days { grid-column: 1 / -1; order: 1; }
+  .days .k { display: none; }
+  .days .row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s1); }
+  .days button { position: relative; height: var(--h-ctl); padding: 0; border-radius: var(--r-ctl); border: 1px solid var(--line); background: transparent;
+    color: var(--muted); cursor: pointer; font-size: var(--fs-sm); font-weight: 700; }
+  .days button::after { content: ""; position: absolute; inset: -6px 0; }   /* 위아래 누르는 영역은 44px */
   .days button[data-day="0"] { color: var(--bad); }
   .days button[data-day="6"] { color: var(--sky); }
-  .days button[aria-pressed="true"] { background: var(--clay); border-color: var(--clay); color: #fff; font-weight: 600; }
+  .days button[aria-pressed="true"] { background: var(--clay-fill); border: 1.5px solid var(--clay-line); color: var(--clay-text); }
+  .light-form label { display: flex; align-items: center; gap: var(--s2); height: var(--h-ctl); padding: 0 var(--s3); margin: 0;
+    border: 1px solid var(--line); background: var(--raised); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); white-space: nowrap; min-width: 0; }
+  .light-form label:not(.check) { order: 2; grid-column: span 3; justify-content: space-between; }
+  .light-form label:nth-of-type(2) { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+  .light-form label:nth-of-type(3) { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; border-left: 0; }
+  .light-form input[type="time"] { font: 600 var(--fs-md)/1 var(--sans); color: var(--text); background: transparent; border: 0; padding: 0;
+    height: 28px; min-width: 0; font-variant-numeric: tabular-nums; }
+  .light-form label.check { order: 3; grid-column: span 1; border-radius: var(--r-ctl) 0 0 var(--r-ctl); color: var(--text); font-size: var(--fs-sm); }
+  .light-form label.check input { width: 16px; height: 16px; accent-color: var(--clay); margin: 0; }
+  .light-form #lDayOff { order: 3; grid-column: span 2; border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+  .days button.rest { color: var(--muted); opacity: .45; text-decoration: line-through; }
+  .light-form button[type="submit"] { order: 4; grid-column: span 2; border-radius: 0; border-left: 0; border-color: var(--line); }
+  .light-form button[type="submit"].primary { background: var(--clay-fill); color: var(--clay-text); box-shadow: inset 0 -2px 0 var(--clay-line); }
+  .light-form .btn.right { order: 5; grid-column: span 2; margin: 0; border-radius: 0 var(--r-ctl) var(--r-ctl) 0; border-left: 0; }
+  .light-form .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .light-form .form-msg { order: 6; grid-column: 1 / -1; }
+  .light-form .form-msg:empty { display: none; }
 
-  /* 흐름 (그래프) */
-  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
-  .section-head h2 { font-family: var(--serif); font-weight: 500; font-size: 22px; letter-spacing: -0.01em; margin: 0; }
-  .range { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; }
-  .range button { font-size: 13px; padding: 4px 14px; border-radius: 999px; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; }
-  .range button[aria-pressed="true"] { background: var(--clay); color: #fff; }
-  .charts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+  /* 안내: 돌보는 법과 조명 안내를 흐름 바로 위에 모은다 */
+  .notes { margin-top: var(--s2); padding: var(--s3); }
+  .notes .care { background: none; padding: 0; }
+  .notes .light-notes { margin: var(--s2) 0 0; padding-top: var(--s2); border-top: 1px solid var(--line); gap: 2px; }
+  .notes .light-notes div::before { content: "✻  "; color: var(--clay); }
+  .notes .care:empty + .light-notes { margin-top: 0; padding-top: 0; border-top: 0; }
+  .notes:has(.care:empty):has(.light-notes:empty) { display: none; }
+
+  /* 그래프 */
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin: var(--s3) var(--s1) var(--s2); }
+  .section-head h2 { font: 700 var(--fs-lg)/1.15 var(--sans); margin: 0; }
+  .range { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; background: var(--raised); }
+  .range button { font-size: var(--fs-sm); font-weight: 600; height: 28px; padding: 0 var(--s3); border: 0; border-left: 1px solid var(--line);
+    background: transparent; color: var(--muted); cursor: pointer; }
+  .range button:first-child { border-left: 0; }
+  .range button[aria-pressed="true"] { background: var(--clay-fill); color: var(--clay-text); box-shadow: inset 0 -2px 0 var(--clay-line); }
+  .charts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s2); }
   .charts .card:nth-child(-n+3) { grid-column: span 2; }
   .charts .card:nth-child(n+4) { grid-column: span 3; }
-  @media (max-width: 800px) {
-    .charts { grid-template-columns: 1fr; }
-    .charts .card { grid-column: auto; }
-  }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px 12px; }
-  .card h3 { font-size: 14px; font-weight: 600; margin: 0 0 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: nowrap; }
-  .card h3 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; background: var(--c); }
-  .card h3 span.r { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 400; font-size: 12px; }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 0 0 4px; color: var(--muted); font-size: 12px; }
-  .legend b { font-weight: 600; color: var(--ink-2); }
+  .card { padding: var(--s3) var(--s3) var(--s2); min-width: 0; }
+  .card h3 { font: 700 var(--fs-md)/1.25 var(--sans); margin: 0 0 var(--s1); display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); }
+  .card h3 .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--c); vertical-align: 1px; }
+  .card h3 span.r { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 600; font-size: var(--fs-xs); }
+  .legend { display: flex; flex-wrap: wrap; gap: 2px var(--s3); align-items: center; margin: 0 0 var(--s1); color: var(--muted); font-size: var(--fs-xs); }
+  .legend b { font-weight: 700; color: var(--ink-2); }
   .legend .sw { width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-  canvas.chart { width: 100%; height: 240px; display: block; }
-  .empty { color: var(--muted); font-size: 14px; padding: 46px 0; text-align: center; }
+  canvas.chart { width: 100%; height: 180px; display: block; }
+  .empty { color: var(--muted); font-size: var(--fs-sm); padding: 24px 0; text-align: center; }
 
-  .events { margin-top: 26px; }
-  .events ol { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
-  .events li { display: grid; grid-template-columns: 22px 110px 1fr; gap: 6px 10px; padding: 11px 18px; border-top: 1px solid var(--line); font-size: 14px; }
+  .events { margin: 0; }
+  .events ol { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+  .events li { display: grid; grid-template-columns: 14px 92px 1fr; gap: 2px var(--s2); padding: var(--s2) var(--s3);
+    border-top: 1px solid var(--line); font-size: var(--fs-sm); }
   .events li:first-child { border-top: 0; }
   .events li::before { content: "✻"; color: var(--clay); }
   .events li.good::before { color: var(--sage); }
-  .events time { color: var(--muted); font-variant-numeric: tabular-nums; }
-  @media (max-width: 560px) { .events li { grid-template-columns: 22px 1fr; } .events li span { grid-column: 2; } }
+  .events time { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; padding-top: 2px; }
+  @media (max-width: 560px) { .events li { grid-template-columns: 12px max-content 1fr; gap: 0 var(--s2); padding: 6px var(--s2); font-size: var(--fs-xs); align-items: baseline; } .events time { padding-top: 0; white-space: nowrap; } }
 
-  footer { margin-top: 30px; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
-  footer svg { width: 16px; height: 16px; }
+  /* 식물 설정: 페이지 맨 아래 한 줄 */
+  .plant-setting { margin-top: var(--s2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s3); }
+  .plant-setting h2 { font: 700 var(--fs-md)/1.2 var(--sans); margin: 0; flex: 1; }
+  .plant-form { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s2);
+    padding-top: var(--s2); border-top: 1px solid var(--line); }
+  .plant-form label { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+  .plant-form input, .plant-form select { font: inherit; font-size: var(--fs-md); color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 0 var(--s2); height: var(--h-ctl); min-width: 0; }
+  .plant-form .wide, .plant-form .actions { grid-column: 1 / -1; }
+  .plant-form .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0; }
+  .plant-form .actions .btn { border-radius: 0; }
+  .plant-form .actions .btn:first-child { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+  .plant-form .actions .btn:nth-child(2) { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; border-left: 0; }
+  .plant-form .actions .form-msg { margin-left: var(--s2); }
+
+  footer { margin-top: var(--s3); display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-xs); padding: 0 var(--s1); }
+  footer a { margin-left: auto; color: var(--clay-text); font-size: var(--fs-sm); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+  footer svg { width: 14px; height: 14px; }
   footer svg g { fill: var(--clay); }
+
+  @media (max-width: 800px) {
+    .charts { grid-template-columns: 1fr; }
+    .charts .card:nth-child(n) { grid-column: 1 / -1; }
+  }
+
+  /* 휴대폰(아이폰 15 기준 393px): 이름·단계는 위, 사진 왼쪽 + 지금 값 오른쪽, 돌보는 법은 아래 */
+  @media (max-width: 720px) {
+    .wrap { padding: var(--s2) var(--s2) 24px; }
+    .mark { width: 28px; height: 28px; }
+    .brand p { display: none; }
+    .hero { grid-template-columns: 128px minmax(0, 1fr); grid-template-areas: "top top" "photo readings";
+      gap: var(--s2); padding: var(--s2); }
+    .info { display: contents; }
+    .plant-top { grid-area: top; min-width: 0; }
+    .media { grid-area: photo; width: 100%; align-self: stretch; aspect-ratio: auto; min-height: 232px; }
+    .stats { grid-area: readings; grid-template-columns: 1fr; align-content: stretch; }
+    .stats .stat, .stats .stat:nth-child(-n+3), .stats .stat:nth-child(n+4), .stats .auto { grid-column: 1 / -1; }
+    .now-head, .eyebrow { display: none; }
+    .info h2 { font-size: var(--fs-lg); }
+    .dday { margin: var(--s1) 0 var(--s1); }
+    .dday span { font-size: var(--fs-xs); }
+    .cam-save, .cam-badge { left: 6px; max-width: calc(100% - 12px); }
+    .cam-save { top: 6px; }
+    .cam-badge { bottom: 6px; }
+    .stat { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: 4px var(--s2); }
+    .stat .k { white-space: nowrap; font-size: var(--fs-xs); }
+    .stat .k span, .stat .j { display: none; }
+    .stat .v { font-size: var(--fs-lg); margin-top: 0; }
+    .stat .u { font-size: var(--fs-xs); }
+    .stat:has(.j.off) .v { color: var(--bad); }
+    .stat:has(.j.ok) .v { color: var(--good); }
+    .stats .auto { padding: 4px var(--s2); }
+    .auto-reason { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+    .auto-head { flex-wrap: wrap; row-gap: 2px; }
+    .auto-head > span { min-width: 0; overflow-wrap: anywhere; }
+    .auto-meta { display: none; }
+    .light-head h2 { font-size: var(--fs-md); color: var(--ink-2); }
+    .light-time { margin: 2px 0 var(--s1); }
+    .light-time b { font-size: var(--fs-md); font-weight: 600; color: var(--ink-2); letter-spacing: 0; }
+    .light-time span { font-size: var(--fs-xs); }
+    .plant-top { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: var(--s2); }
+    .plant-top h2 { grid-column: 1; }
+    .plant-top .dday { grid-column: 2; margin: 0; min-width: 0; flex-wrap: nowrap; }
+    .plant-top .dday span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .plant-top .stages { grid-column: 1 / -1; margin-top: 6px; }
+    .light-form label:not(.check) { padding: 0 var(--s2); gap: var(--s1); }
+    .light-form input[type="time"] { font-size: var(--fs-sm); }
+  }
 </style>
 </head>
 <body>
@@ -258,7 +365,6 @@
     </div>
     <div class="top-right">
       <div class="status"><span class="dot" id="dot"></span><span id="sub">불러오는 중…</span></div>
-      <button type="button" class="icon-btn" id="btnTheme" aria-label="밝은 화면으로"></button>
     </div>
   </header>
 
@@ -273,10 +379,12 @@
     </div>
 
     <div class="info">
-      <div class="eyebrow" id="pKind">지금 키우는 식물</div>
-      <h2><span class="mini" id="pMini" aria-hidden="true"></span><span id="pName">-</span></h2>
-      <div class="dday"><b id="pDay">D+?</b><span id="pStart"></span></div>
-      <div class="stages" id="pStages"></div>
+      <div class="plant-top">
+        <div class="eyebrow" id="pKind">지금 키우는 식물</div>
+        <h2><span class="mini" id="pMini" aria-hidden="true"></span><span id="pName">-</span></h2>
+        <div class="dday"><b id="pDay">D+?</b><span id="pStart"></span></div>
+        <div class="stages" id="pStages"></div>
+      </div>
 
       <p class="now-head">지금 상태</p>
       <div class="stats">
@@ -291,20 +399,7 @@
           <div class="auto-meta" id="aMeta"></div>
         </div>
       </div>
-      <ul class="care" id="pCare"></ul>
 
-      <button type="button" class="btn" id="btnPlant">식물 바꾸기</button>
-      <form class="plant-form" id="plantForm" hidden>
-        <label>종류<select id="fPreset"></select></label>
-        <label>이름<input id="fName" maxlength="30" required></label>
-        <label>시작일 (씨앗 심은 날)<input id="fStart" type="date"></label>
-        <label class="wide">메모<input id="fNote" maxlength="200" placeholder="예: 다이소 화분, 창가 쪽"></label>
-        <div class="actions">
-          <button type="submit" class="btn primary">저장</button>
-          <button type="button" class="btn" id="btnCancel">취소</button>
-          <span class="form-msg" id="formMsg" role="status"></span>
-        </div>
-      </form>
     </div>
   </section>
 
@@ -315,9 +410,12 @@
       <span class="light-next" id="lNext"></span>
     </div>
     <div class="light-time"><b id="lRange">--:-- – --:--</b><span id="lHours"></span></div>
-    <div class="timeline" id="lTimeline" aria-hidden="true"></div>
+    <div class="tl-wrap">
+      <div class="timeline" id="lTimeline" aria-hidden="true"></div>
+      <div class="tl-handle on" id="lOnHandle" role="slider" tabindex="0" aria-label="켜는 시각" aria-valuemin="0" aria-valuemax="1410" hidden></div>
+      <div class="tl-handle off" id="lOffHandle" role="slider" tabindex="0" aria-label="끄는 시각" aria-valuemin="0" aria-valuemax="1410" hidden></div>
+    </div>
     <div class="tl-labels" aria-hidden="true"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
-    <div class="light-notes" id="lNotes"></div>
     <form class="light-form" id="lightForm">
       <div class="days">
         <div class="k" id="lDaysLabel">요일</div>
@@ -325,13 +423,18 @@
           <button type="button" data-day="0" aria-pressed="true">일</button><button type="button" data-day="1" aria-pressed="true">월</button><button type="button" data-day="2" aria-pressed="true">화</button><button type="button" data-day="3" aria-pressed="true">수</button><button type="button" data-day="4" aria-pressed="true">목</button><button type="button" data-day="5" aria-pressed="true">금</button><button type="button" data-day="6" aria-pressed="true">토</button>
         </div>
       </div>
-      <label class="check"><input type="checkbox" id="lEnabled">예약 사용</label>
+      <button type="button" class="btn" id="lDayOff">끄기</button>
       <label>켜는 시각<input type="time" id="lOn" required></label>
       <label>끄는 시각<input type="time" id="lOff" required></label>
       <button type="submit" class="btn primary">저장</button>
       <span class="form-msg" id="lMsg" role="status"></span>
       <button type="button" class="btn right" id="lToggle" disabled>지금 켜기</button>
     </form>
+  </section>
+
+  <section class="card notes" aria-label="안내">
+    <ul class="care" id="pCare"></ul>
+    <div class="light-notes" id="lNotes"></div>
   </section>
 
   <div class="section-head">
@@ -355,9 +458,26 @@
     <ol id="events"></ol>
   </section>
 
+  <section class="card plant-setting" aria-label="식물 설정">
+    <h2>식물 설정</h2>
+    <button type="button" class="btn" id="btnPlant">식물 바꾸기</button>
+    <form class="plant-form" id="plantForm" hidden>
+      <label>종류<select id="fPreset"></select></label>
+      <label>이름<input id="fName" maxlength="30" required></label>
+      <label>시작일 (씨앗 심은 날)<input id="fStart" type="date"></label>
+      <label class="wide">메모<input id="fNote" maxlength="200" placeholder="예: 다이소 화분, 창가 쪽"></label>
+      <div class="actions">
+        <button type="submit" class="btn primary">저장</button>
+        <button type="button" class="btn" id="btnCancel">취소</button>
+        <span class="form-msg" id="formMsg" role="status"></span>
+      </div>
+    </form>
+  </section>
+
   <footer>
     <svg viewBox="0 0 100 100" aria-hidden="true"><g><use href="#ray"/><use href="#ray" transform="rotate(45 50 50)"/><use href="#ray" transform="rotate(90 50 50)"/><use href="#ray" transform="rotate(135 50 50)"/><use href="#ray" transform="rotate(180 50 50)"/><use href="#ray" transform="rotate(225 50 50)"/><use href="#ray" transform="rotate(270 50 50)"/><use href="#ray" transform="rotate(315 50 50)"/></g></svg>
     <span id="foot">Claude가 만든 기록 페이지</span>
+    <a href="/timelapse">타임랩스 보기</a>
   </footer>
 </div>
 <script>
@@ -369,6 +489,7 @@
   let hours = 24;
   let turn = 0;
   let plant = null;
+  let observed = null;   // 사진으로 확인된 단계 (/api/observed)
   let lastData = {};
   let rows24 = [];
 
@@ -400,24 +521,6 @@
     if (has(v) && unit) { const u = document.createElement('span'); u.className = 'u'; u.textContent = unit; el.appendChild(u); }
   }
   function judge(id, text, cls) { const el = $(id); el.textContent = text || ''; el.className = 'j' + (cls ? ' ' + cls : ''); }
-
-  // ---------- 화면 밝기 ----------
-  const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
-  const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
-  function paintThemeButton() {
-    const dark = document.documentElement.dataset.theme === 'dark';
-    $('btnTheme').innerHTML = dark ? SUN : MOON;
-    $('btnTheme').setAttribute('aria-label', dark ? '밝은 화면으로' : '어두운 화면으로');
-    $('btnTheme').title = dark ? '밝은 화면으로' : '어두운 화면으로';
-  }
-  $('btnTheme').addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem('farm.theme', next);
-    paintThemeButton();
-    drawCharts(lastRowsForCharts);
-  });
-  paintThemeButton();
 
   // ---------- 식물 ----------
   function todayText() {
@@ -465,7 +568,7 @@
       for (const [x, y] of [[49, 80.6], [55, 81.8], [66, 81.6], [72, 80.2]]) {
         art += `<ellipse cx="${x}" cy="${y}" rx="1.8" ry="1.3" fill="#B08A62"/>`;
       }
-      art += '<ellipse cx="60.5" cy="80" rx="1.9" ry="1.4" fill="#B08A62"/>' + stem('M60.5 79.5 q3 -4.5 .4 -8', 1.8);
+      art += '<ellipse cx="60.5" cy="80" rx="1.9" ry="1.4" fill="#B08A62"/>';
     } else if (stage === '새싹') {
       for (const [x, h] of [[50, 13], [61, 20], [71, 11]]) {
         art += stem(`M${x} 80 q1 ${-h / 2} 0 ${-h}`, 1.8) +
@@ -550,6 +653,9 @@
     const days = daysSince(plant.started_on);
     let idx = -1;
     if (days !== null && days >= 0) p.stages.forEach(([, from], i) => { if (days >= from) idx = i; });
+    // 사진으로 확인된 단계(싹, 꽃)가 있으면 날짜 계산보다 우선한다. 그림을 실제 상태에 맞춘다
+    const seen = observed && observed.stage ? p.stages.findIndex(([name]) => name === observed.stage) : -1;
+    if (seen >= 0) idx = seen;
     const stageName = idx >= 0 ? p.stages[idx][0] : null;
     const early = idx <= 0;                      // 아직 싹트기 전 (시작일을 모를 때도)
     const art = plantSvg(stageName, p.kind);
@@ -567,7 +673,7 @@
       $('pStart').textContent = `${plant.started_on} 시작 예정`;
     } else {
       $('pDay').textContent = `D+${days}`;
-      $('pStart').textContent = `${plant.started_on} 시작 · ${stageName || ''}`;
+      $('pStart').textContent = `${plant.started_on} 시작 · ${stageName || ''}${observed && observed.stage ? ' · 사진으로 확인' : ''}`;
     }
     const st = $('pStages');
     st.style.gridTemplateColumns = `repeat(${p.stages.length}, 1fr)`;
@@ -638,34 +744,45 @@
   // ---------- 조명 예약 ----------
   let light = null;
   let lightDirty = false;   // 사람이 고치는 중이면 입력칸을 덮어쓰지 않는다
+  let week = [];            // 요일별 {on, off}, 켜지 않는 날은 null (0 일 ... 6 토)
+  let picked = -1;          // 지금 고치는 요일
+  let pickedByHand = false; // 사람이 요일을 눌렀으면 오늘로 넘기지 않는다 (저장하면 다시 오늘을 따른다)
   const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
   const DAY = ['일', '월', '화', '수', '목', '금', '토'];
   function daysText(days) {
     const key = days.join('');
+    if (!days.length) return '요일 없음';
     if (days.length === 7) return '매일';
     if (key === '12345') return '평일';
     if (key === '06') return '주말';
-    return days.map((d) => DAY[d]).join('·');
+    return [1, 2, 3, 4, 5, 6, 0].filter((d) => days.includes(d)).map((d) => DAY[d]).join('·');
   }
   function whenText(next) {
     if (next.in_days === 0) return next.at;
     if (next.in_days === 1) return `내일 ${next.at}`;
     return `${DAY[next.day]}요일 ${next.at}`;
   }
-  function pickedDays() {
-    return Array.from($('lDays').querySelectorAll('button[aria-pressed="true"]')).map((b) => +b.dataset.day);
+  // 서버 예약(시간대 목록)을 요일별로 펼친다
+  function weekOf(s) {
+    const rules = s.rules && s.rules.length ? s.rules : [s];
+    return [0, 1, 2, 3, 4, 5, 6].map((d) => { const r = rules.find((x) => x.days.includes(d)); return r ? { on: r.on, off: r.off } : null; });
   }
-  // 오늘 켜지는 구간(분). 요일은 켜지는 날 기준이라, 자정을 넘기면 어제 몫이 새벽에 남는다
-  function todaySegments(s) {
-    const today = new Date().getDay();
-    const a = toMin(s.on), b = toMin(s.off), out = [];
-    if (a < b) {
-      if (s.days.includes(today)) out.push([a, b]);
-    } else {
-      if (s.days.includes((today + 6) % 7)) out.push([0, b]);
-      if (s.days.includes(today)) out.push([a, 1440]);
-    }
+  // 요일별 시간을 같은 시각끼리 묶어 서버 형식으로
+  function rulesOf(w) {
+    const out = [];
+    w.forEach((t, d) => {
+      if (!t) return;
+      const r = out.find((x) => x.on === t.on && x.off === t.off);
+      if (r) r.days.push(d); else out.push({ days: [d], on: t.on, off: t.off });
+    });
     return out;
+  }
+  const hoursOf = (r) => ((toMin(r.off) - toMin(r.on) + 1440) % 1440) / 60;
+  const hoursText = (h) => `${Number.isInteger(h) ? h : h.toFixed(1)}시간`;
+  function segmentsOf(r) {
+    const a = toMin(r.on), b = toMin(r.off);
+    if (a === b) return [];
+    return a < b ? [[a, b]] : [[0, b], [a, 1440]];
   }
   function renderTimeline(segments) {
     const box = $('lTimeline');
@@ -681,16 +798,70 @@
     const now = new Date();
     add('now', (now.getHours() * 60 + now.getMinutes()) / 14.4);
   }
+  // 고른 요일의 시간을 시각, 막대, 입력칸에 보여 준다
+  function showDay() {
+    if (!light || picked < 0) return;
+    const t = week[picked];
+    $('lDays').querySelectorAll('button').forEach((b) => {
+      const d = +b.dataset.day;
+      b.setAttribute('aria-pressed', d === picked ? 'true' : 'false');
+      b.classList.toggle('rest', !week[d]);
+      b.title = week[d] ? `${week[d].on}–${week[d].off}` : '켜지 않음';
+    });
+    const name = `${DAY[picked]}요일`;
+    const tail = lightDirty ? ' · 저장 전' : '';
+    $('lDayOff').textContent = `${name} ${t ? '끄기' : '켜기'}`;
+    $('lOn').disabled = $('lOff').disabled = !t;
+    if (t) {
+      if ($('lOn').value !== t.on) $('lOn').value = t.on;
+      if ($('lOff').value !== t.off) $('lOff').value = t.off;
+      $('lRange').textContent = `${t.on} – ${t.off}`;
+      $('lHours').textContent = `하루 ${hoursText(hoursOf(t))} · ${name}${tail}`;
+      renderTimeline(segmentsOf(t));
+      syncHandles();
+    } else {
+      $('lRange').textContent = '켜지 않음';
+      $('lHours').textContent = `${name}${tail}`;
+      renderTimeline([]);
+      handles.on.hidden = handles.off.hidden = true;
+    }
+    renderLightNotes();
+  }
+  function renderLightNotes() {
+    const plug = light.plug;
+    const used = rulesOf(week);
+    const covered = used.flatMap((r) => r.days);
+    const notes = $('lNotes');
+    notes.textContent = '';
+    const note = (msg, c) => { const d = document.createElement('div'); d.textContent = msg; if (c) d.className = c; notes.appendChild(d); };
+    if (!light.configured) note('Tapo 플러그를 연결하면 이 예약대로 켜고 꺼요. 지금은 예약 저장만 돼요.');
+    if (light.configured && plug.ok === false) note(`플러그 오류: ${plug.error}`, 'bad');
+    const preset = plant ? (PRESETS[plant.preset] || PRESETS.custom) : null;
+    if (preset && preset.lightHours && used.length) {
+      const [lo, hi] = preset.lightHours;
+      const range = lo === hi ? `${lo}시간` : `${lo}~${hi}시간`;
+      const off = used.filter((r) => hoursOf(r) < lo || hoursOf(r) > hi);
+      const detail = off.map((r) => `${daysText(r.days)} ${hoursText(hoursOf(r))}`).join(', ');
+      note(`${preset.label} 권장: 하루 ${range}${off.length ? ` · ${detail}은 권장과 달라요` : ' · 지금 예약이 알맞아요'}`, off.length ? 'warn' : '');
+    }
+    if (covered.length < 7) {
+      const rest = [0, 1, 2, 3, 4, 5, 6].filter((d) => !covered.includes(d));
+      note(`${rest.length === 1 ? DAY[rest[0]] + '요일' : daysText(rest)}은 조명을 켜지 않아요.`, 'warn');
+    }
+    if (plug.ok && plug.on && has(lastData.light_raw) && lastData.light_raw < BRIGHT) {
+      note('플러그는 켜졌는데 조도 센서는 어두워요. 전구나 센서 위치를 확인해 주세요.', 'warn');
+    }
+    if (plug.checked) note(`플러그 확인 ${plug.checked}`);
+  }
   function renderLight() {
     if (!light) return;
     const s = light.schedule;
     const plug = light.plug;
     $('lightCard').classList.toggle('off', !s.enabled);
-    $('lRange').textContent = `${s.on} – ${s.off}`;
-    const h = light.hours;
-    $('lHours').textContent = `하루 ${Number.isInteger(h) ? h : h.toFixed(1)}시간 · ${daysText(s.days)}${s.enabled ? '' : ' · 예약 꺼짐'}`;
-    const segments = todaySegments(s);
-    renderTimeline(segments);
+    if (!lightDirty) {          // 고치는 중이면 고친 값을 계속 보여 준다
+      week = weekOf(s);
+      if (!pickedByHand) picked = new Date().getDay();
+    }
 
     const chip = $('lChip');
     let text = '확인 중', cls = '';
@@ -707,35 +878,70 @@
       next = light.manual ? `직접 바꿈 · ${when}까지 유지` : `${when}에 ${light.next.on ? '켜져요' : '꺼져요'}`;
     }
     $('lNext').textContent = next;
-
-    const notes = $('lNotes');
-    notes.textContent = '';
-    const note = (msg, c) => { const d = document.createElement('div'); d.textContent = msg; if (c) d.className = c; notes.appendChild(d); };
-    if (!light.configured) note('Tapo 플러그를 연결하면 이 예약대로 켜고 꺼요. 지금은 예약 저장만 돼요.');
-    if (light.configured && plug.ok === false) note(`플러그 오류: ${plug.error}`, 'bad');
-    const preset = plant ? (PRESETS[plant.preset] || PRESETS.custom) : null;
-    if (preset && preset.lightHours) {
-      const [lo, hi] = preset.lightHours;
-      const range = lo === hi ? `${lo}시간` : `${lo}~${hi}시간`;
-      const fits = h >= lo && h <= hi;
-      note(`${preset.label} 권장: 하루 ${range}${fits ? ' · 지금 예약이 알맞아요' : ' · 지금 예약은 권장과 달라요'}`, fits ? '' : 'warn');
-      if (s.days.length < 7) note(`일주일에 ${s.days.length}일만 켜져요. 식물에는 매일 켜는 게 좋아요.`, 'warn');
-    }
-    if (s.enabled && !segments.length) note('오늘은 예약이 없는 요일이에요.');
-    if (plug.ok && plug.on && has(lastData.light_raw) && lastData.light_raw < BRIGHT) {
-      note('플러그는 켜졌는데 조도 센서는 어두워요. 전구나 센서 위치를 확인해 주세요.', 'warn');
-    }
-    if (plug.checked) note(`플러그 확인 ${plug.checked}`);
-
-    if (!lightDirty) {
-      $('lEnabled').checked = s.enabled;
-      $('lOn').value = s.on;
-      $('lOff').value = s.off;
-      $('lDays').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', s.days.includes(+b.dataset.day) ? 'true' : 'false'));
-    }
+    showDay();
     const t = $('lToggle');
     t.disabled = !light.configured;
     t.textContent = plug.on ? '지금 끄기' : '지금 켜기';
+  }
+  // 시간 막대의 손잡이: 끌어서 켜는 시각·끄는 시각을 30분 단위로 정한다. 실제 반영은 저장을 눌러야 한다
+  const STEP = 30, LAST = 1440 - STEP;
+  const clockText = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const handles = { on: $('lOnHandle'), off: $('lOffHandle') };
+  const timeInput = { on: $('lOn'), off: $('lOff') };
+  function syncHandles() {
+    for (const k of ['on', 'off']) {
+      const v = timeInput[k].value, h = handles[k];
+      h.hidden = !v;
+      if (!v) continue;
+      h.style.left = `${toMin(v) / 14.4}%`;
+      h.setAttribute('aria-valuenow', toMin(v));
+      h.setAttribute('aria-valuetext', v);
+    }
+  }
+  function setHandle(which, minute) {
+    const other = timeInput[which === 'on' ? 'off' : 'on'].value;
+    let m = Math.max(0, Math.min(LAST, Math.round(minute / STEP) * STEP));
+    if (other && m === toMin(other)) m = m >= LAST ? m - STEP : m + STEP;   // 켜는 시각과 끄는 시각은 같을 수 없다
+    if (timeInput[which].value === clockText(m)) return;
+    timeInput[which].value = clockText(m);
+    if (week[picked]) week[picked][which] = clockText(m);
+    lightDirty = true;
+    $('lMsg').textContent = '저장을 눌러야 반영돼요';
+    showDay();
+  }
+  // 막대 아무 곳이나 누르거나 끌면 가까운 쪽(켜는·끄는 시각)이 따라온다
+  let dragging = null;
+  const minuteAt = (x) => { const box = $('lTimeline').getBoundingClientRect(); return ((x - box.left) / box.width) * 1440; };
+  const wrap = $('lTimeline').parentElement;
+  let startX = 0, moved = false;
+  wrap.addEventListener('pointerdown', (e) => {
+    if (!week[picked]) return;
+    const m = minuteAt(e.clientX);
+    const dOn = Math.abs(m - toMin(timeInput.on.value)), dOff = Math.abs(m - toMin(timeInput.off.value));
+    dragging = dOn <= dOff ? 'on' : 'off';
+    startX = e.clientX;
+    moved = false;
+    wrap.setPointerCapture(e.pointerId);
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!dragging || !wrap.hasPointerCapture(e.pointerId)) return;
+    if (!moved && Math.abs(e.clientX - startX) < 6) return;   // 조금 스친 건 무시
+    moved = true;
+    setHandle(dragging, minuteAt(e.clientX));
+  });
+  wrap.addEventListener('pointerup', (e) => {
+    if (dragging && !moved) setHandle(dragging, minuteAt(e.clientX));   // 톡 누르면 그 자리로
+    dragging = null;
+  });
+  wrap.addEventListener('pointercancel', () => { dragging = null; });   // 스크롤로 넘어가면 아무것도 바꾸지 않는다
+  for (const [which, h] of Object.entries(handles)) {
+    h.addEventListener('keydown', (e) => {
+      const now = toMin(timeInput[which].value || '00:00');
+      const next = { ArrowLeft: now - STEP, ArrowDown: now - STEP, ArrowRight: now + STEP, ArrowUp: now + STEP, Home: 0, End: LAST }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      setHandle(which, next);
+    });
   }
   async function postLight(path, body) {
     $('lMsg').textContent = '';
@@ -750,20 +956,40 @@
       return false;
     }
   }
-  $('lightForm').addEventListener('input', () => { lightDirty = true; $('lMsg').textContent = ''; });
+  $('lightForm').addEventListener('input', (e) => {
+    const key = e.target === $('lOn') ? 'on' : e.target === $('lOff') ? 'off' : null;
+    if (!key || !e.target.value || !week[picked] || week[picked][key] === e.target.value) return;   // 바뀐 게 없으면 그대로
+    week[picked][key] = e.target.value;
+    lightDirty = true;
+    $('lMsg').textContent = '저장을 눌러야 반영돼요';
+    showDay();
+  });
+  // 요일을 누르면 그 요일 하나만 고친다 (연차·공휴일에는 그날만 늦추거나 끈다)
   $('lDays').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-day]');
     if (!b) return;
-    b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+    picked = +b.dataset.day;
+    pickedByHand = true;
+    showDay();
+  });
+  $('lDayOff').addEventListener('click', () => {
+    if (picked < 0) return;
+    if (week[picked]) week[picked] = null;
+    else {
+      const near = week[(picked + 6) % 7] || week.find(Boolean);
+      week[picked] = near ? { on: near.on, off: near.off } : { on: '06:00', off: '22:00' };
+    }
     lightDirty = true;
     $('lMsg').textContent = '저장을 눌러야 반영돼요';
+    showDay();
   });
   $('lightForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const body = { enabled: $('lEnabled').checked, on: $('lOn').value, off: $('lOff').value, days: pickedDays() };
-    if (!body.on || !body.off) { $('lMsg').textContent = '켜는 시각과 끄는 시각을 정해 주세요'; return; }
-    if (!body.days.length) { $('lMsg').textContent = '요일을 하나 이상 골라 주세요'; return; }
-    if (await postLight('/api/light/schedule', body)) { lightDirty = false; renderLight(); refresh(); }
+    const rules = rulesOf(week);
+    if (!rules.length) { $('lMsg').textContent = '하루 이상 켜 주세요'; return; }
+    if (rules.some((r) => !r.on || !r.off || r.on === r.off)) { $('lMsg').textContent = '켜는 시각과 끄는 시각을 다르게 정해 주세요'; return; }
+    const body = { enabled: true, rules };
+    if (await postLight('/api/light/schedule', body)) { lightDirty = false; pickedByHand = false; renderLight(); refresh(); }
   });
   $('lToggle').addEventListener('click', async () => {
     if (!light) return;
@@ -1051,14 +1277,15 @@
 
   async function refresh() {
     try {
-      const [latest, rows, day, evs, pl, lt] = await Promise.all([
+      const [latest, rows, day, evs, pl, lt, ob] = await Promise.all([
         getJson('/api/latest'), getJson(`/api/history?hours=${hours}`),
         hours === 24 ? Promise.resolve(null) : getJson('/api/history?hours=24'),
-        getJson('/api/events?limit=15'), getJson('/api/plant'), getJson('/api/light').catch(() => null),
+        getJson('/api/events?limit=15'), getJson('/api/plant'), getJson('/api/light').catch(() => null), getJson('/api/observed').catch(() => null),
       ]);
       lastData = latest.data || {};
       rows24 = day || rows;
       plant = pl;
+      observed = ob;
       renderPlant();
       light = lt;
       $('lightCard').hidden = !light;
@@ -1067,7 +1294,7 @@
       const alive = latest.ok && !latest.offline;
       $('dot').classList.toggle('off', !alive);
       $('sub').textContent = latest.last_ok
-        ? `${alive ? '연결됨' : '응답 없음'} · ${latest.last_ok.slice(11, 16)} 수신`
+        ? `${alive ? '연결됨' : '응답 없음'} · ${latest.last_ok.slice(11, 16)}`
         : '보드 값을 아직 못 받았어요';
 
       const msgs = [];
@@ -1147,6 +1374,16 @@
     }
   });
 
+  // 사진 위 글씨가 잘리면 눌러서 펼치고, 다시 누르면 접는다 (data-open은 새로 고쳐 써도 남는다)
+  for (const id of ['camSave', 'camBadge']) {
+    const el = $(id);
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-expanded', 'false');
+    el.tabIndex = 0;
+    const toggle = () => { const open = el.dataset.open !== 'true'; el.dataset.open = open; el.setAttribute('aria-expanded', open); };
+    el.addEventListener('click', toggle);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  }
   $('camImg').addEventListener('click', () => window.open('/api/camera.jpg?t=' + Date.now(), '_blank', 'noopener'));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshCamera(); });
   $('range').addEventListener('click', (e) => {

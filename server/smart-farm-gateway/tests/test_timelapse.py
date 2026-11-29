@@ -62,6 +62,28 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(status["last_file"], "20261130-000000.jpg")
         self.assertEqual(status["interval_minutes"], 15)
 
+    def test_frames_and_safe_path(self):
+        self.saver.save(JPEG)
+        later = timelapse.Saver(self.dir, 15, now=lambda: datetime(2026, 11, 29, 20, 30, tzinfo=timelapse.KST))
+        later.save(JPEG)
+        other = timelapse.Saver(self.dir, 15, now=lambda: datetime(2026, 11, 30, 0, 1, tzinfo=timelapse.KST))
+        other.save(JPEG)
+        (self.dir / "note.txt").write_bytes(b"no")
+        listed = self.saver.frames()
+        self.assertEqual(listed["days"], ["20261129", "20261130"])
+        self.assertEqual([item["time"] for item in listed["frames"]], ["20:15", "20:30", "00:00"])
+        self.assertEqual(listed["frames"][0]["at"], "2026-11-29 20:15")
+        one_day = self.saver.frames("20261129")
+        self.assertEqual(len(one_day["frames"]), 2)
+        self.assertEqual(len(one_day["days"]), 2)
+        with self.assertRaises(ValueError):
+            self.saver.frames("29")
+        saved = self.saver.frame_path("20261129-201500.jpg")
+        self.assertEqual(saved.read_bytes(), JPEG)
+        self.assertIsNone(self.saver.frame_path("../secret.jpg"))
+        self.assertIsNone(self.saver.frame_path("note.txt"))
+        self.assertIsNone(self.saver.frame_path("20261129-201500.jpg/../../etc/passwd"))
+
 
 class BaselineTest(unittest.TestCase):
     def test_first_sample_is_silent(self):

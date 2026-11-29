@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>타임랩스 · Hero's SmartFarm</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%23D97757'%3E%3Cpath id='r' d='M47.6 50 L45.8 10 Q50 3 54.2 10 L52.4 50 Z'/%3E%3Cuse href='%23r' transform='rotate(45 50 50)'/%3E%3Cuse href='%23r' transform='rotate(90 50 50)'/%3E%3Cuse href='%23r' transform='rotate(135 50 50)'/%3E%3Cuse href='%23r' transform='rotate(180 50 50)'/%3E%3Cuse href='%23r' transform='rotate(225 50 50)'/%3E%3Cuse href='%23r' transform='rotate(270 50 50)'/%3E%3Cuse href='%23r' transform='rotate(315 50 50)'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  :root {
+    --clay: #D97757;
+    --clay-text: #F2AD91;
+    --clay-fill: rgba(217, 119, 87, .18);
+    --sage: #788C5D;
+    --ivory: #FAF9F5;
+    --bg: #1A1918;
+    --surface: #242321;
+    --raised: #2C2B28;
+    --text: #F5F4EE;
+    --muted: #A7A59B;
+    --line: #393832;
+    --sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(900px 400px at 0% -10%, #28211D 0%, transparent 60%), var(--bg);
+    background-attachment: fixed;
+    color: var(--text);
+    font: 400 15px/1.45 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 12px 12px 20px; }
+  [hidden] { display: none !important; }
+  button, input { font: inherit; }
+  :focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+  header { display: flex; align-items: center; gap: 8px; }
+  .mark { width: 28px; height: 28px; flex: none; }
+  .mark g { fill: var(--clay); }
+  h1 { font: 700 20px/1.15 var(--sans); letter-spacing: -0.02em; margin: 0; }
+  h1 em { font-style: normal; color: var(--clay); }
+  header a { margin-left: auto; color: var(--clay-text); text-decoration: none; font-size: 13px; }
+  header a:hover { text-decoration: underline; }
+  .lead { margin: 8px 0; color: var(--muted); font-size: 13px; }
+  .days { display: flex; gap: 4px; overflow-x: auto; margin-bottom: 8px; }
+  .days button, .ctl button, .strip button {
+    height: 36px; border: 1px solid var(--line); background: transparent; color: var(--text);
+    border-radius: 8px; cursor: pointer; padding: 0 12px;
+  }
+  .days button[aria-pressed="true"], .strip button[aria-current="true"] {
+    background: var(--clay-fill); border-color: var(--clay); color: var(--clay-text);
+  }
+  .stage {
+    width: min(100%, calc((100dvh - 280px) * 9 / 16));
+    max-height: calc(100dvh - 280px);
+    aspect-ratio: 9 / 16;
+    margin: 0 auto;
+    background: #100F0E;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+  }
+  .stage img { width: 100%; height: 100%; object-fit: contain; background: #100F0E; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+  .controls { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  .ctl { display: flex; }
+  .ctl button { border-radius: 0; margin-left: -1px; }
+  .ctl button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+  .ctl button:last-child { border-radius: 0 8px 8px 0; }
+  .ctl button[aria-pressed="true"] { background: var(--clay); border-color: var(--clay); color: #fff; }
+  #caption { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; margin: 8px 0; accent-color: var(--clay); }
+  .strip { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+  .strip button { flex: none; padding: 0 10px; font-variant-numeric: tabular-nums; font-size: 13px; }
+  .hint { color: var(--muted); font-size: 11px; margin: 10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+      <defs><path id="ray" d="M47.6 50 L45.9 9 Q50 2.5 54.1 9 L52.4 50 Z"/></defs>
+      <g><use href="#ray"/><use href="#ray" transform="rotate(45 50 50)"/><use href="#ray" transform="rotate(90 50 50)"/><use href="#ray" transform="rotate(135 50 50)"/><use href="#ray" transform="rotate(180 50 50)"/><use href="#ray" transform="rotate(225 50 50)"/><use href="#ray" transform="rotate(270 50 50)"/><use href="#ray" transform="rotate(315 50 50)"/><circle cx="50" cy="50" r="8"/></g>
+    </svg>
+    <h1>타임<em>랩스</em></h1>
+    <a href="/">모니터링</a>
+  </header>
+  <p class="lead" id="lead">불러오는 중…</p>
+  <div class="days" id="days" hidden></div>
+  <div class="stage">
+    <img id="frame" alt="" hidden>
+    <p class="empty" id="empty" hidden>아직 저장된 사진이 없어요. 15분마다 원본 한 장을 남깁니다.</p>
+  </div>
+  <div class="controls">
+    <div class="ctl">
+      <button type="button" id="prev">이전</button>
+      <button type="button" id="play" aria-pressed="false">재생</button>
+      <button type="button" id="next">다음</button>
+    </div>
+    <span id="caption"></span>
+  </div>
+  <input id="scrub" type="range" min="0" max="0" value="0" aria-label="시각 이동">
+  <div class="strip" id="strip" role="list"></div>
+  <p class="hint">방향키로 이동하고, 스페이스로 재생해요. 파일은 저장할 때 그대로라 여기서 다시 압축하지 않아요.</p>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const frameEl = $('frame');
+  const scrub = $('scrub');
+  let all = [];
+  let days = [];
+  let interval = 15;
+  let day; // undefined면 아직 선택 전, null이면 전체
+  let frames = [];
+  let index = 0;
+  let timer = null;
+  let playing = false;
+
+  const src = (name) => '/api/timelapse/file/' + encodeURIComponent(name);
+  const shown = () => frames[index] || null;
+
+  function labelDay(key) {
+    return `${Number(key.slice(4, 6))}월 ${Number(key.slice(6, 8))}일`;
+  }
+
+  function applyDay(next) {
+    const previous = frames[index] && frames[index].name;
+    day = next;
+    frames = next ? all.filter((item) => item.day === next) : all.slice();
+    const keep = previous ? frames.findIndex((item) => item.name === previous) : -1;
+    index = keep >= 0 ? keep : Math.max(0, frames.length - 1);
+    paintDays();
+    paintStrip();
+    show(index, false);
+  }
+
+  function paintDays() {
+    const box = $('days');
+    box.textContent = '';
+    if (!days.length) { box.hidden = true; return; }
+    box.hidden = false;
+    for (const key of days) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = labelDay(key);
+      btn.setAttribute('aria-pressed', String(key === day));
+      btn.addEventListener('click', () => applyDay(key));
+      box.appendChild(btn);
+    }
+    if (days.length > 1) {
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.textContent = '전체';
+      allBtn.setAttribute('aria-pressed', String(day === null));
+      allBtn.addEventListener('click', () => applyDay(null));
+      box.appendChild(allBtn);
+    }
+  }
+
+  function centerChip(button) {
+    const box = button.parentElement;
+    const left = button.offsetLeft - (box.clientWidth - button.offsetWidth) / 2;
+    box.scrollTo({ left: Math.max(0, left) });
+  }
+
+  function paintStrip() {
+    const box = $('strip');
+    box.textContent = '';
+    frames.forEach((item, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = item.time;
+      btn.setAttribute('aria-current', String(i === index));
+      btn.title = item.at;
+      btn.addEventListener('click', () => { stop(); show(i); });
+      box.appendChild(btn);
+    });
+    const current = box.querySelector('[aria-current="true"]');
+    if (current) centerChip(current);
+  }
+
+  function show(i, preloadNext = true) {
+    if (!frames.length) {
+      frameEl.hidden = true;
+      $('empty').hidden = false;
+      $('caption').textContent = '';
+      scrub.max = 0;
+      scrub.value = 0;
+      return;
+    }
+    index = Math.max(0, Math.min(frames.length - 1, i));
+    const item = frames[index];
+    $('empty').hidden = true;
+    frameEl.hidden = false;
+    frameEl.alt = item.at + ' 화분';
+    if (frameEl.getAttribute('data-name') !== item.name) {
+      frameEl.setAttribute('data-name', item.name);
+      frameEl.src = src(item.name);
+    }
+    $('caption').textContent = `${item.at} · ${index + 1} / ${frames.length}`;
+    scrub.max = String(Math.max(0, frames.length - 1));
+    scrub.value = String(index);
+    const buttons = $('strip').children;
+    if (buttons.length !== frames.length) paintStrip();
+    else {
+      for (let n = 0; n < buttons.length; n++) buttons[n].setAttribute('aria-current', String(n === index));
+      if (buttons[index]) centerChip(buttons[index]);
+    }
+    if (preloadNext && frames[index + 1]) {
+      const img = new Image();
+      img.src = src(frames[index + 1].name);
+    }
+  }
+
+  function stop() {
+    playing = false;
+    if (timer) clearInterval(timer);
+    timer = null;
+    $('play').setAttribute('aria-pressed', 'false');
+    $('play').textContent = '재생';
+  }
+
+  function play() {
+    if (!frames.length) return;
+    if (timer) clearInterval(timer);
+    if (index >= frames.length - 1) show(0, false);
+    playing = true;
+    $('play').setAttribute('aria-pressed', 'true');
+    $('play').textContent = '멈춤';
+    timer = setInterval(() => {
+      if (index >= frames.length - 1) { stop(); return; }
+      show(index + 1);
+    }, 250);
+  }
+
+  async function load() {
+    const data = await (await fetch('/api/timelapse/frames', { cache: 'no-store' })).json();
+    all = data.frames || [];
+    days = data.days || [];
+    interval = data.interval_minutes || 15;
+    const current = shown();
+    const pick = (day === null || (day && days.includes(day)))
+      ? day
+      : (days.length ? days[days.length - 1] : null);
+    applyDay(pick);
+    if (current) {
+      const back = frames.findIndex((item) => item.name === current.name);
+      if (back >= 0) show(back, false);
+    }
+    $('lead').textContent = all.length
+      ? `${interval}분마다 원본 ${all.length}장 · 이 화면 ${frames.length}장`
+      : '아직 저장된 사진이 없어요';
+    $('empty').textContent = `아직 저장된 사진이 없어요. ${interval}분마다 원본 한 장을 남깁니다.`;
+  }
+
+  $('prev').addEventListener('click', () => { stop(); show(index - 1); });
+  $('next').addEventListener('click', () => { stop(); show(index + 1); });
+  $('play').addEventListener('click', () => { if (playing) stop(); else play(); });
+  scrub.addEventListener('input', () => { stop(); show(Number(scrub.value)); });
+  frameEl.addEventListener('error', () => {
+    if (!frameEl.getAttribute('src')) return;
+    frameEl.hidden = true;
+    $('empty').hidden = false;
+    $('empty').textContent = '이 사진을 열지 못했어요';
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.target.closest('input, textarea')) return;
+    if (event.code === 'ArrowLeft') { event.preventDefault(); stop(); show(index - 1); }
+    else if (event.code === 'ArrowRight') { event.preventDefault(); stop(); show(index + 1); }
+    else if (event.code === 'Space' && !event.target.closest('button, a')) {
+      event.preventDefault();
+      if (playing) stop(); else play();
+    }
+  });
+
+  load().catch(() => { $('lead').textContent = '목록을 가져오지 못했어요'; });
+  setInterval(() => { load().catch(() => {}); }, 60000);
+})();
+</script>
+</body>
+</html>
