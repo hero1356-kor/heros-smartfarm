@@ -1,0 +1,16 @@
+# 비밀값: Wi-Fi 비밀번호, OTA 비밀번호, Telegram 토큰
+firmware/*/secrets.h
+server/smart-farm-gateway/.env
+
+# 빌드 결과 (펌웨어 안에 Wi-Fi 비밀번호가 들어 있다)
+firmware/build/
+firmware/*/build/
+
+# 서버 기록
+server/smart-farm-gateway/state/
+
+# 앱 설정, 기타
+.claude/
+.DS_Store
+__pycache__/
+*.pyc

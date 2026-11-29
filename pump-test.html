@@ -1,0 +1,1735 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="pump-token" content="__PUMP_TOKEN__">
+<title>펌프 시험 · Hero's SmartFarm</title>
+<style>
+  :root {
+    --bg: #f4f5f1;
+    --surface: #ffffff;
+    --ink: #1c231f;
+    --muted: #5a6560;
+    --line: #dce1d9;
+    --accent: #2d7656;
+    --accent-ink: #ffffff;
+    --accent-soft: #e2efe7;
+    --warn: #8a5800;
+    --warn-soft: #fff2d4;
+    --danger: #c22a2a;
+    --danger-ink: #ffffff;
+    --danger-soft: #fde6e6;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121614;
+      --surface: #1a1f1c;
+      --ink: #e5eae7;
+      --muted: #97a29c;
+      --line: #2b332f;
+      --accent: #5cbb8a;
+      --accent-ink: #0c1811;
+      --accent-soft: #1d3126;
+      --warn: #f0b45a;
+      --warn-soft: #33280f;
+      --danger: #ff6b6b;
+      --danger-ink: #1a0b0b;
+      --danger-soft: #3a1b1b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  }
+  [hidden] { display: none !important; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+  header.top { padding-top: 20px; padding-bottom: 10px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; }
+  header.top h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+  header.top p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+  .conn { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.on { color: var(--accent); border-color: var(--accent); }
+  .pill.demo { color: var(--warn); border-color: var(--warn); }
+  .pill.off { color: var(--danger); border-color: var(--danger); }
+  .fast { font-size: 13px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+
+  button {
+    font: inherit; cursor: pointer; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 9px; padding: 7px 14px; min-height: 38px;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .42; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.ghost { background: transparent; }
+  button.small { min-height: 30px; padding: 3px 10px; font-size: 13px; }
+
+  .bar { position: sticky; top: 0; z-index: 20; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 90%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  .bar .wrap { display: flex; gap: 16px; align-items: center; padding-top: 10px; padding-bottom: 10px; }
+  .status { flex: 1; min-width: 0; }
+  .status-text { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status-sub { color: var(--muted); font-size: 13px; min-height: 1.3em; }
+  progress { display: block; width: 100%; height: 6px; margin-top: 4px; border: 0; border-radius: 3px; background: var(--line); overflow: hidden; -webkit-appearance: none; appearance: none; }
+  progress::-webkit-progress-bar { background: var(--line); }
+  progress::-webkit-progress-value { background: var(--accent); }
+  progress::-moz-progress-bar { background: var(--accent); }
+  button.stop { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); font-weight: 700; font-size: 17px; min-height: 48px; padding: 6px 22px; }
+  kbd { font-family: var(--mono); font-size: 11px; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 8px; opacity: .85; }
+
+  .msgwrap { margin-top: 12px; }
+  .msg { padding: 10px 14px; border-radius: 10px; font-size: 14px; }
+  .msg.info { background: var(--accent-soft); }
+  .msg.warn { background: var(--warn-soft); }
+  .msg.error { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+  .notice { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--warn-soft); font-size: 14px; }
+  code { font-family: var(--mono); font-size: .92em; }
+
+  main.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; padding-top: 14px; padding-bottom: 60px; }
+  @media (max-width: 980px) { main.wrap { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 4px; font-size: 17px; display: flex; align-items: center; gap: 10px; }
+  .card h3 { margin: 0 0 8px; font-size: 15px; }
+  .card p { margin: 6px 0; }
+  .num { flex: none; width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--accent-soft); color: var(--accent); }
+  .num.warn { background: var(--warn-soft); color: var(--warn); }
+  .done .num { background: var(--accent); color: var(--accent-ink); }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .mono { font-family: var(--mono); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 10px; }
+  .row.tight { margin-top: 8px; }
+  .label { color: var(--muted); font-size: 14px; min-width: 6em; }
+  .grow { flex: 1 1 160px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { min-height: 32px; padding: 3px 12px; border-radius: 999px; font-size: 14px; }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .hint { margin-top: 10px; padding: 10px 12px; border-radius: 9px; background: var(--warn-soft); font-size: 14px; }
+  .hint.ok { background: var(--accent-soft); }
+  .lock { margin: 8px 0 0; font-size: 13px; color: var(--warn); }
+  label.check { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-bottom: 1px dashed var(--line); cursor: pointer; }
+  label.check:last-of-type { border-bottom: 0; }
+  label.check.inline { border: 0; padding: 4px 0 0; }
+  label.check input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
+  label.check small { display: block; }
+  .field { display: inline-flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
+  .field input, .field select, input.grow {
+    font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 5px 10px; min-height: 36px; width: 116px;
+  }
+  .field.grow input, input.grow { width: 100%; }
+  .sweep-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  .sweep-row:first-child { border-top: 0; }
+  .sweep-row > button { min-width: 128px; }
+  .tablewrap { overflow-x: auto; }
+  table.results { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.results th, table.results td { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.results th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  table.results td:first-child, table.results td:last-child button { white-space: nowrap; }
+  .log { font-family: var(--mono); font-size: 12px; line-height: 1.45; height: 260px; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); white-space: pre-wrap; word-break: break-all; }
+  .log .tx { color: var(--accent); }
+  .log .sys { color: var(--warn); }
+  ul.tips { margin: 0; padding-left: 18px; }
+  ul.tips li + li { margin-top: 4px; }
+
+  /* 처음 하는 사람용 안내 */
+  :root { --line-strong: #b4beb1; --board: #e9ede6; --water: #d4e7f7; --water-line: #5d97cc; --w-a: #2d7656; --w-b: #2563b0; --w-pwr: #c22a2a; --w-gnd: #1c231f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --line-strong: #4a5550; --board: #222a26; --water: #1c3249; --water-line: #5d97cc; --w-a: #5cbb8a; --w-b: #78aef5; --w-pwr: #ff6b6b; --w-gnd: #e5eae7; }
+  }
+  nav.steps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  nav.steps a { font-size: 13px; text-decoration: none; color: var(--ink); border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 11px; }
+  nav.steps a:hover { border-color: var(--accent); }
+  .card[id] { scroll-margin-top: 96px; }
+  details.card > summary { cursor: pointer; list-style: none; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary h2 { margin: 0; }
+  details.card > summary h2::after { content: "접기"; margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
+  details.card:not([open]) > summary h2::after { content: "펼치기"; }
+  details.card[open] > summary { margin-bottom: 10px; }
+  .lead { font-size: 16px; }
+  .intro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 10px 0; }
+  .intro-grid div { background: var(--bg); border-radius: 9px; padding: 9px 11px; font-size: 14px; }
+  .intro-grid b { display: block; }
+  ol.how, ul.plain { margin: 8px 0; padding-left: 22px; }
+  ol.how li + li, ul.plain li + li { margin-top: 4px; }
+  .why { margin: 6px 0 8px; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; font-size: 14px; }
+  .ok-line { font-size: 14px; color: var(--accent); font-weight: 600; margin: 8px 0 0; }
+  .big-warn { padding: 10px 12px; border-radius: 9px; background: var(--danger-soft); color: var(--danger); font-weight: 600; font-size: 14px; margin: 0 0 8px; }
+  table.plain { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+  table.plain th, table.plain td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.plain th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  .pin { font-family: var(--mono); font-weight: 700; font-size: 13px; padding: 1px 6px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); white-space: nowrap; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  figure.fig { margin: 10px 0; }
+  figure.fig svg { width: 100%; height: auto; display: block; }
+  figure.fig figcaption { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .fig-row { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .fig-row h3 { margin-top: 4px; }
+  @media (max-width: 640px) { .fig-row { grid-template-columns: minmax(0, 1fr); } }
+  .prep-count { font-size: 13px; color: var(--muted); font-weight: 400; }
+  .legend { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; margin-top: 8px; color: var(--muted); }
+  .legend b { white-space: nowrap; color: var(--ink); }
+  svg text { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+  aside ol.how { padding-left: 18px; }
+</style>
+</head>
+<body>
+<header class="top wrap">
+  <div>
+    <h1>펌프 시험 안내</h1>
+    <p>Hero's SmartFarm · 처음이어도 위에서부터 차례로 따라 하면 돼요</p>
+  </div>
+  <div class="conn">
+    <span id="connPill" class="pill">연결 안 됨</span>
+    <button type="button" id="btnConnect" class="primary">보드 연결</button>
+    <button type="button" id="btnDemo">데모로 해 보기</button>
+    <label class="fast" id="fastWrap"><input type="checkbox" id="fastDemo">빠르게</label>
+    <button type="button" id="btnDisconnect" hidden>연결 끊기</button>
+  </div>
+</header>
+
+<div class="bar">
+  <div class="wrap">
+    <div class="status">
+      <div class="status-text" id="statusText">연결 안 됨</div>
+      <div class="status-sub" id="statusSub"></div>
+      <progress id="prog" max="1" value="0" hidden></progress>
+    </div>
+    <button type="button" class="stop" id="btnStop" disabled>멈춤<kbd>Esc</kbd></button>
+  </div>
+</div>
+
+<div class="wrap msgwrap"><div id="msg" class="msg info" role="status" aria-live="polite" hidden></div></div>
+<div class="wrap"><div class="notice" id="noBridge" hidden>
+  지금은 데모만 할 수 있어요. 보드와 연결하려면 Mac에서 <code>python3 pump_bridge.py</code>로 페이지 서버를 켜고 <code>http://localhost:8765</code>로 여세요.
+</div></div>
+
+<nav class="wrap steps" aria-label="순서">
+  <a href="#intro">시작</a><a href="#prep">준비물</a><a href="#wiring">배선</a><a href="#water">물과 눈금</a><a href="#layout">놓기</a><a href="#safety">안전 확인</a><a href="#s1">1 리셋</a><a href="#s2">2 동작</a><a href="#s3">3 세기</a><a href="#s4">4 흙</a><a href="#s5">5 받침</a><a href="#s6">6 1회 양</a><a href="#results">기록</a>
+</nav>
+
+<main class="wrap">
+  <div>
+    <section class="card" id="intro">
+      <h2>이 페이지로 하는 일</h2>
+      <p class="lead">펌프를 물 주기에 알맞은 세기로 맞추고, 한 번에 나오는 물의 양을 잽니다. 여기서 나온 숫자로 자동 물주기 프로그램을 만들어요.</p>
+      <div class="intro-grid">
+        <div><b>세기</b>흙을 파지 않는 가장 약한 세기</div>
+        <div><b>시간</b>한 번에 펌프를 켜 두는 시간</div>
+        <div><b>1회 양</b>한 번에 나오는 물. 목표는 3~5mL (찻숟가락 하나)</div>
+        <div><b>물 주는 방식</b>위에서 줄지, 돌을 깔지, 접시로 줄지</div>
+      </div>
+      <ol class="how">
+        <li>아래 <b>가 준비물</b>, <b>나 배선</b>, <b>다 물과 눈금</b>, <b>라 놓기</b>를 읽고 준비해요. 처음 한 번만 하면 돼요.</li>
+        <li>위쪽 <b>보드 연결</b>을 누르고 <b>안전 확인</b> 네 가지를 체크해요. 체크해야 펌프 버튼이 켜져요.</li>
+        <li>1단계부터 6단계까지 차례로 버튼을 누르고, 본 것을 골라요. 고른 것은 맨 아래 기록표에 저절로 들어가요.</li>
+        <li>다 끝나면 기록표의 <b>표 복사</b>를 눌러 채팅에 붙여 주세요.</li>
+      </ol>
+      <p class="muted small">모두 40분쯤 걸려요. 보드 없이 미리 눌러 보려면 위의 <b>데모로 해 보기</b>를 누르세요. 데모에서는 펌프가 돌지 않아요.</p>
+    </section>
+
+    <details class="card" id="prep" open>
+      <summary><h2><span class="num">가</span>준비물 <span class="prep-count" id="prepCount"></span></h2></summary>
+      <p class="muted small">챙긴 것을 체크해 두면 페이지를 다시 열어도 남아 있어요.</p>
+      <label class="check"><input type="checkbox" data-prep="board"><span><b>ESP32 보드</b> · 지금 USB로 Mac에 꽂혀 있는 보드<small class="muted">우노(Arduino Uno)는 이번에 쓰지 않아요.</small></span></label>
+      <label class="check"><input type="checkbox" data-prep="driver"><span><b>L9110 모터 드라이버</b> · 핀 6개와 나사 단자 2개가 있는 작은 기판<small class="muted">펌프는 꼭 이걸 거쳐서 연결해요.</small></span></label>
+      <label class="check"><input type="checkbox" data-prep="jumper"><span><b>점퍼선 4개</b> · 보드 핀과 L9110 핀에 끼울 수 있는 선 (보통 암-암)</span></label>
+      <label class="check"><input type="checkbox" data-prep="pump"><span><b>펌프와 고무 호스</b> · 호스 길이 36cm, 안지름 6mm</span></label>
+      <label class="check"><input type="checkbox" data-prep="bottles"><span><b>윗부분을 자른 생수병 2개</b><small class="muted">하나는 펌프를 넣는 물통 병, 하나는 나온 물을 받는 병이에요.</small></span></label>
+      <label class="check"><input type="checkbox" data-prep="water"><span><b>물 350mL</b> · 300mL는 물통 병에, 나머지는 흙 적시기용</span></label>
+      <label class="check"><input type="checkbox" data-prep="pen"><span><b>유성펜과 자</b> · 물통 병에 눈금을 그어요</span></label>
+      <label class="check"><input type="checkbox" data-prep="scale"><span><b>주방저울</b> · 1g 단위면 돼요 (물 1g = 1mL)</span></label>
+      <label class="check"><input type="checkbox" data-prep="clip"><span><b>빨래집게나 테이프 2~3개</b> · 호스 끝을 고정해요</span></label>
+      <label class="check"><input type="checkbox" data-prep="driver2"><span><b>작은 일자 드라이버</b> · L9110 나사 단자를 조여요</span></label>
+      <label class="check"><input type="checkbox" data-prep="books"><span><b>책이나 작은 상자</b> · 받는 병이나 화분의 높이를 맞춰요</span></label>
+      <label class="check"><input type="checkbox" data-prep="tray"><span><b>쟁반과 수건</b> · 물이 넘쳐도 받아 줘요</span></label>
+      <label class="check"><input type="checkbox" data-prep="pot"><span><b>화분과 흙</b> (4단계) · 있으면 작은 돌이나 마사토 (5단계)</span></label>
+    </details>
+
+    <details class="card" id="wiring" open>
+      <summary><h2><span class="num">나</span>배선</h2></summary>
+      <div class="big-warn">펌프 선은 ESP32에 꽂지 않아요. 펌프 선 두 개는 L9110의 MOTOR A 나사 단자에 연결하고, ESP32는 L9110에 선 4개만 연결해요.</div>
+      <p class="why">왜 그런가요? ESP32 핀은 아주 약한 전기만 낼 수 있어서 펌프를 직접 돌리지 못해요. 직접 꽂으면 보드가 망가질 수 있어요. L9110이 ESP32의 신호를 받아서 펌프에 힘을 대신 넣어 줘요.</p>
+      <figure class="fig">
+        <svg viewBox="0 0 720 280" role="img" aria-labelledby="wTitle">
+          <title id="wTitle">배선도. ESP32의 G25는 L9110 A-IA, G26은 A-IB, 5V는 VCC, GND는 GND에 연결합니다. 펌프 빨간 선과 검은 선은 L9110 MOTOR A 나사 단자에 연결합니다.</title>
+          <rect x="20" y="24" width="170" height="236" rx="12" fill="var(--board)" stroke="var(--line-strong)" stroke-width="1.5"/>
+          <text x="105" y="54" text-anchor="middle" font-size="16" font-weight="700" fill="var(--ink)">ESP32 보드</text>
+          <text x="105" y="74" text-anchor="middle" font-size="12" fill="var(--muted)">USB로 Mac에 연결</text>
+          <rect x="85" y="244" width="40" height="22" rx="3" fill="var(--surface)" stroke="var(--line-strong)"/>
+          <text x="105" y="259" text-anchor="middle" font-size="10" fill="var(--muted)">USB</text>
+          <g font-size="14" font-weight="700" fill="var(--ink)" font-family="ui-monospace, Menlo, monospace">
+            <text x="178" y="115" text-anchor="end">G25</text>
+            <text x="178" y="155" text-anchor="end">G26</text>
+            <text x="178" y="200" text-anchor="end">5V</text>
+            <text x="178" y="235" text-anchor="end">GND</text>
+          </g>
+
+          <rect x="300" y="24" width="170" height="236" rx="12" fill="var(--board)" stroke="var(--line-strong)" stroke-width="1.5"/>
+          <text x="385" y="54" text-anchor="middle" font-size="16" font-weight="700" fill="var(--ink)">L9110</text>
+          <text x="385" y="74" text-anchor="middle" font-size="12" fill="var(--muted)">모터 드라이버</text>
+          <g font-size="14" font-weight="700" fill="var(--ink)" font-family="ui-monospace, Menlo, monospace">
+            <text x="312" y="115">A-IA</text>
+            <text x="312" y="155">A-IB</text>
+            <text x="312" y="200">VCC</text>
+            <text x="312" y="235">GND</text>
+          </g>
+          <rect x="446" y="112" width="30" height="76" rx="4" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.5"/>
+          <circle cx="461" cy="132" r="8" fill="none" stroke="var(--ink)" stroke-width="1.5"/>
+          <path d="M455 132 H467" stroke="var(--ink)" stroke-width="1.5"/>
+          <circle cx="461" cy="168" r="8" fill="none" stroke="var(--ink)" stroke-width="1.5"/>
+          <path d="M455 168 H467" stroke="var(--ink)" stroke-width="1.5"/>
+          <text x="461" y="104" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">MOTOR A</text>
+          <text x="458" y="252" text-anchor="end" font-size="11" fill="var(--muted)">MOTOR B, B-IA, B-IB는 비워 둠</text>
+
+          <g stroke-width="4" stroke-linecap="round" fill="none">
+            <path d="M192 110 H298" stroke="var(--w-a)"/>
+            <path d="M192 150 H298" stroke="var(--w-b)"/>
+            <path d="M192 195 H298" stroke="var(--w-pwr)"/>
+            <path d="M192 230 H298" stroke="var(--w-gnd)"/>
+          </g>
+          <g fill="var(--ink)">
+            <circle cx="190" cy="110" r="5"/><circle cx="190" cy="150" r="5"/><circle cx="190" cy="195" r="5"/><circle cx="190" cy="230" r="5"/>
+            <circle cx="300" cy="110" r="5"/><circle cx="300" cy="150" r="5"/><circle cx="300" cy="195" r="5"/><circle cx="300" cy="230" r="5"/>
+          </g>
+          <g font-size="11" fill="var(--muted)" text-anchor="middle">
+            <text x="245" y="102">켜기·세기</text>
+            <text x="245" y="142">방향</text>
+            <text x="245" y="187">전원 5V</text>
+            <text x="245" y="222">접지</text>
+          </g>
+
+          <rect x="585" y="112" width="110" height="76" rx="16" fill="var(--water)" stroke="var(--water-line)" stroke-width="1.5"/>
+          <text x="640" y="152" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">펌프</text>
+          <text x="640" y="172" text-anchor="middle" font-size="11" fill="var(--muted)">물속에 넣어요</text>
+          <path d="M640 110 V46 H702" stroke="var(--water-line)" stroke-width="8" stroke-linecap="round" fill="none"/>
+          <text x="630" y="72" text-anchor="end" font-size="11" fill="var(--muted)">호스 → 받는 병</text>
+          <path d="M469 132 C525 132 530 136 585 136" stroke="var(--w-pwr)" stroke-width="3" fill="none"/>
+          <path d="M469 168 C525 168 530 164 585 164" stroke="var(--w-gnd)" stroke-width="3" fill="none"/>
+          <text x="527" y="124" text-anchor="middle" font-size="12" font-weight="700" fill="var(--w-pwr)">빨간 선 +</text>
+          <text x="527" y="188" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">검은 선 −</text>
+        </svg>
+        <figcaption>연결 관계만 그린 그림이에요. 실제 핀 위치는 보드에 인쇄된 글자를 보고 찾으세요.</figcaption>
+      </figure>
+      <table class="plain">
+        <thead><tr><th>여기에서</th><th></th><th>여기로</th><th>하는 일</th></tr></thead>
+        <tbody>
+          <tr><td><span class="dot" style="background:var(--w-a)"></span>ESP32 <span class="pin">G25</span></td><td>→</td><td>L9110 <span class="pin">A-IA</span></td><td>펌프를 켜고 세기를 정해요</td></tr>
+          <tr><td><span class="dot" style="background:var(--w-b)"></span>ESP32 <span class="pin">G26</span></td><td>→</td><td>L9110 <span class="pin">A-IB</span></td><td>방향을 정해요 (늘 꺼 둠)</td></tr>
+          <tr><td><span class="dot" style="background:var(--w-pwr)"></span>ESP32 <span class="pin">5V</span></td><td>→</td><td>L9110 <span class="pin">VCC</span></td><td>펌프에 쓸 5V 전원</td></tr>
+          <tr><td><span class="dot" style="background:var(--w-gnd)"></span>ESP32 <span class="pin">GND</span></td><td>→</td><td>L9110 <span class="pin">GND</span></td><td>두 기판의 기준 전압을 맞춰요</td></tr>
+          <tr><td>펌프 <b>빨간 선 (+)</b></td><td>→</td><td>L9110 <span class="pin">MOTOR A</span> 한쪽 나사</td><td rowspan="2">펌프에 전기를 줘요</td></tr>
+          <tr><td>펌프 <b>검은 선 (−)</b></td><td>→</td><td>L9110 <span class="pin">MOTOR A</span> 다른 쪽 나사</td></tr>
+        </tbody>
+      </table>
+      <ol class="how">
+        <li><b>USB를 먼저 뽑고</b> 연결해요. 연결을 다 하면 다시 꽂아요.</li>
+        <li>이 보드(38핀, USB-C)는 4개가 모두 한쪽 줄에 있어요. USB를 위로 두고 부품이 보이는 면에서 볼 때 <b>오른쪽 줄</b>, 위에서부터 셉니다: 1번째 <span class="pin">5V</span>, 6번째 <span class="pin">GND</span>, 10번째 <span class="pin">G26</span>, 11번째 <span class="pin">G25</span>. G는 GPIO의 줄임말이라 다른 자료의 D25, GPIO25와 같은 핀이에요.</li>
+        <li>바로 옆의 <span class="pin">G27</span>, <span class="pin">G33</span>과 헷갈리지 않게 글자를 한 번 더 봐요. 같은 줄 맨 아래 <span class="pin">3V3</span> 핀에는 연결하지 않아요.</li>
+        <li>MOTOR A 나사를 드라이버로 풀고 펌프 선 끝을 넣은 뒤 조여요. 살짝 당겨서 빠지지 않는지 봐요.</li>
+        <li>펌프 선의 +, − 방향은 일단 위 표대로 해요. 2단계에서 소리는 나는데 물이 약하게 나오면 두 선을 바꿔 끼워요.</li>
+        <li>100µF 이상 커패시터가 있으면 L9110의 VCC와 GND 사이에 달아요 (긴 다리가 VCC, 띠가 있는 쪽이 GND). 없어도 시험은 할 수 있어요.</li>
+      </ol>
+      <p class="muted small">이 시험에서는 펌프 전원을 ESP32의 5V 핀에서 받아요. 펌프가 켜질 때 보드가 다시 시작되면 페이지가 알려 줘요. 그러면 펌프용 5V 전원을 따로 써야 해요.</p>
+    </details>
+
+    <details class="card" id="water" open>
+      <summary><h2><span class="num">다</span>물과 눈금</h2></summary>
+      <div class="fig-row">
+        <figure class="fig">
+          <svg viewBox="0 0 320 320" role="img" aria-labelledby="bTitle">
+            <title id="bTitle">물통 병 옆모습. 바닥에 펌프가 있고, 50mL마다 눈금이 있으며 300mL까지 물을 채웁니다. 펌프 윗면보다 1cm 높은 곳에 빨간 최저선이 있습니다.</title>
+            <path d="M91 137 V285 Q91 299 105 299 H185 Q199 299 199 285 V137 Z" fill="var(--water)"/>
+            <path d="M90 30 V285 Q90 300 105 300 H185 Q200 300 200 285 V30" fill="none" stroke="var(--line-strong)" stroke-width="2.5"/>
+            <path d="M82 30 H208" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 4"/>
+            <text x="214" y="34" font-size="11" fill="var(--muted)">자른 곳</text>
+            <rect x="118" y="252" width="54" height="46" rx="6" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.5"/>
+            <text x="145" y="280" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">펌프</text>
+            <path d="M145 252 V8" stroke="var(--water-line)" stroke-width="6" stroke-linecap="round"/>
+            <g stroke="var(--ink)" stroke-width="1.5">
+              <path d="M178 273 H200"/><path d="M178 246 H200"/><path d="M178 219 H200"/><path d="M178 192 H200"/><path d="M178 165 H200"/>
+            </g>
+            <path d="M90 137 H200" stroke="var(--accent)" stroke-width="2.5"/>
+            <g font-size="12" fill="var(--ink)">
+              <text x="208" y="277">50</text><text x="208" y="250">100</text><text x="208" y="223">150</text><text x="208" y="196">200</text><text x="208" y="169">250</text>
+            </g>
+            <text x="208" y="141" font-size="13" font-weight="700" fill="var(--accent)">300mL ← 채우기</text>
+            <path d="M84 234 H206" stroke="var(--danger)" stroke-width="2.5"/>
+            <text x="80" y="232" text-anchor="end" font-size="13" font-weight="700" fill="var(--danger)">최저선</text>
+            <text x="80" y="248" text-anchor="end" font-size="10" fill="var(--danger)">펌프 위 1cm</text>
+            <text x="80" y="190" text-anchor="end" font-size="11" fill="var(--muted)">약 1.5cm</text>
+            <text x="80" y="203" text-anchor="end" font-size="11" fill="var(--muted)">간격</text>
+          </svg>
+          <figcaption>물통 병을 옆에서 본 모습</figcaption>
+        </figure>
+        <div>
+          <h3>물은 얼마나 준비하나요?</h3>
+          <ul class="plain">
+            <li>물통 병에 <b>300mL</b>를 넣어요. 저울로 300g을 재면 돼요 (물 1g = 1mL).</li>
+            <li>흙 적시기용으로 50mL쯤 더 있으면 돼요. 모두 <b>350mL</b>면 충분해요.</li>
+            <li>시험하면 물이 받는 병으로 옮겨 가요. <b>단계가 끝날 때마다 받는 병의 물을 물통 병에 다시 부어요.</b> 그래야 펌프가 계속 물에 잠겨 있어요.</li>
+            <li>병을 낮게 잘라 300mL가 안 들어가면 가장자리 2cm 아래까지만 채워요.</li>
+          </ul>
+          <h3>눈금은 몇 cm마다 긋나요?</h3>
+          <p><b>50mL마다</b> 하나씩 그어요. 보통 500mL 생수병(지름 약 6.5cm)에서는 <b>약 1.5cm 간격</b>이에요. 저울로 재면서 그으면 병 모양이 달라도 정확해요.</p>
+          <ol class="how">
+            <li>펌프를 물통 병 바닥에 먼저 넣어요. 펌프가 차지하는 자리까지 눈금에 들어가요.</li>
+            <li>병을 저울에 올리고 0으로 맞춰요.</li>
+            <li>물을 50g 붓고, 수면 높이에 유성펜으로 선을 그은 뒤 '50'이라고 써요. 300g까지 50g씩 반복해요.</li>
+            <li><b>빨간 최저선</b>: 펌프 윗면보다 1cm 높은 곳에 따로 그어요. 물이 이 선 아래로 내려가면 시험을 멈추고 물을 채워요.</li>
+          </ol>
+          <p class="muted small">저울이 없으면 자로 바닥에서 1cm마다 그어도 돼요. 지름 6.5cm 병이면 1cm에 약 33mL예요. 병 바닥은 오목해서 아래쪽 눈금은 덜 정확해요.</p>
+          <p class="muted small">눈금은 펌프가 잠겨 있는지 보고, 6단계에서 물 높이를 맞추고, 나중에 물높이 센서의 기준을 정할 때 써요.</p>
+        </div>
+      </div>
+    </details>
+
+    <details class="card" id="layout" open>
+      <summary><h2><span class="num">라</span>놓기</h2></summary>
+      <figure class="fig">
+        <svg viewBox="0 0 640 280" role="img" aria-labelledby="lTitle">
+          <title id="lTitle">배치도. 왼쪽 마른 곳에 ESP32와 L9110, 쟁반 위에 물통 병과 받는 병이 나란히 있습니다. 호스는 물통 병의 펌프에서 받는 병 입구로 넘어가 집게로 고정됩니다. 출구는 물통 수면보다 3cm 이상 높습니다.</title>
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="var(--accent)"/></marker>
+          </defs>
+          <path d="M10 250 H630" stroke="var(--line-strong)" stroke-width="2"/>
+          <text x="85" y="270" text-anchor="middle" font-size="11" fill="var(--muted)">쟁반 밖, 물에서 멀리</text>
+          <rect x="20" y="180" width="130" height="60" rx="8" fill="var(--board)" stroke="var(--line-strong)" stroke-width="1.5"/>
+          <text x="85" y="206" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">ESP32 + L9110</text>
+          <text x="85" y="225" text-anchor="middle" font-size="11" fill="var(--muted)">마른 곳</text>
+          <rect x="200" y="240" width="350" height="10" rx="3" fill="var(--line)"/>
+
+          <path d="M231 165 V226 Q231 237 242 237 H308 Q319 237 319 226 V165 Z" fill="var(--water)"/>
+          <path d="M230 100 V226 Q230 238 242 238 H308 Q320 238 320 226 V100" fill="none" stroke="var(--line-strong)" stroke-width="2.5"/>
+          <rect x="255" y="204" width="40" height="32" rx="5" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.5"/>
+          <text x="275" y="225" text-anchor="middle" font-size="10" fill="var(--ink)">펌프</text>
+
+          <path d="M431 222 V226 Q431 237 442 237 H508 Q519 237 519 226 V222 Z" fill="var(--water)"/>
+          <path d="M430 100 V226 Q430 238 442 238 H508 Q520 238 520 226 V100" fill="none" stroke="var(--line-strong)" stroke-width="2.5"/>
+
+          <path d="M275 204 V64 Q275 48 291 48 H459 Q475 48 475 64 V114" fill="none" stroke="var(--water-line)" stroke-width="7" stroke-linecap="round"/>
+          <rect x="466" y="94" width="18" height="14" rx="2" fill="var(--warn)"/>
+          <text x="490" y="92" font-size="11" fill="var(--muted)">집게</text>
+
+          <path d="M256 222 H243 V84 Q243 74 233 74 H100 Q85 74 85 89 V180" fill="none" stroke="var(--muted)" stroke-width="2.5"/>
+          <text x="160" y="66" text-anchor="middle" font-size="11" fill="var(--muted)">펌프 선 (넉넉하게)</text>
+
+          <path d="M320 165 H585" stroke="var(--water-line)" stroke-width="1.5" stroke-dasharray="5 4"/>
+          <text x="328" y="159" font-size="11" fill="var(--muted)">물통 수면</text>
+          <path d="M484 114 H585" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 4"/>
+          <path d="M570 160 V120" stroke="var(--accent)" stroke-width="2" marker-start="url(#ah)" marker-end="url(#ah)"/>
+          <text x="578" y="145" font-size="13" font-weight="700" fill="var(--accent)">3cm 이상</text>
+
+          <g font-size="12" font-weight="700" fill="var(--ink)" text-anchor="middle">
+            <text x="275" y="270">물통 병</text>
+            <text x="475" y="270">받는 병</text>
+          </g>
+          <text x="375" y="270" text-anchor="middle" font-size="11" fill="var(--muted)">쟁반</text>
+        </svg>
+        <figcaption>옆에서 본 배치</figcaption>
+      </figure>
+      <ol class="how">
+        <li>쟁반 위에 물통 병과 받는 병을 나란히 놓아요. 펌프는 물통 병 바닥에 넣어요.</li>
+        <li>호스를 물통 병 입구 위로 완만하게 넘겨요. 병 입구에서 꺾이면 물이 약하게 나와요.</li>
+        <li>호스 끝(출구)을 받는 병 입구에 빨래집게로 물려요.</li>
+        <li><b>출구가 물통 수면보다 3cm 이상 높아야 해요.</b> 낮으면 펌프를 꺼도 물이 호스를 타고 계속 넘어와요(사이펀). 두 병의 키가 같으면 물통에 300mL만 넣었을 때 보통 맞아요. 아니면 받는 병을 책 위에 올려요.</li>
+        <li>ESP32와 L9110은 쟁반 밖, 물이 튀지 않는 마른 곳에 둬요. 펌프 선은 당겨지지 않게 넉넉히 둬요.</li>
+      </ol>
+      <p class="muted small">4단계에서는 받는 병 대신 화분을 써요. 화분은 키가 낮으니 책이나 상자 위에 올려서 흙 표면이 물통 수면보다 3cm 이상 높게 해요.</p>
+    </details>
+
+    <section class="card" id="safety">
+      <h2><span class="num warn">!</span>안전 확인</h2>
+      <p class="muted small">보드를 연결한 뒤 네 가지를 눈으로 확인하고 체크하세요. 모두 체크해야 펌프 버튼이 켜져요. 새로고침하면 다시 체크해야 해요.</p>
+      <label class="check"><input type="checkbox" data-check="water"><span>펌프가 물통 병 바닥에 완전히 잠겨 있다<small class="muted">물이 빨간 최저선보다 위에 있어야 해요. 물 밖에서 돌면 펌프가 상해요.</small></span></label>
+      <label class="check"><input type="checkbox" data-check="outlet"><span>호스 출구가 받는 병 입구에 집게로 고정돼 있다<small class="muted">고정하지 않으면 호스가 튀어 물이 쏟아질 수 있어요.</small></span></label>
+      <label class="check"><input type="checkbox" data-check="height"><span>출구가 물통 수면보다 3cm 이상 높다<small class="muted">낮으면 펌프를 꺼도 물이 계속 넘어와요.</small></span></label>
+      <label class="check"><input type="checkbox" data-check="dry"><span>ESP32와 L9110이 물에서 떨어진 마른 곳에 있다<small class="muted">물이 닿으면 고장 나요.</small></span></label>
+      <p class="lock" id="lockNote">네 가지를 체크하면 펌프 버튼이 켜져요.</p>
+    </section>
+
+    <section class="card" id="s1">
+      <h2><span class="num">1</span>리셋 확인</h2>
+      <p class="why">보드는 켜지거나 다시 시작할 때 잠깐 핀이 불안정해요. 이때 펌프가 돌면, 나중에 정전이나 재부팅 때 물이 새어 나갈 수 있어요. 그래서 처음에 확인해요.</p>
+      <ol class="how">
+        <li>펌프와 호스 출구를 보면서 <b>리셋</b>을 눌러요.</li>
+        <li>2~3초 동안 펌프가 돌거나 물이 나오는지 봐요.</li>
+        <li>아래에서 본 것을 골라요.</li>
+      </ol>
+      <div class="row"><button type="button" class="primary" data-act="reset" data-pump>리셋</button></div>
+      <div class="row"><span class="label">펌프가 돌았나요?</span>
+        <div class="chips" data-group="reset">
+          <button type="button" class="chip" data-val="안 돌았다">안 돌았다</button>
+          <button type="button" class="chip" data-val="움찔했다">움찔했다</button>
+        </div>
+      </div>
+      <p class="ok-line">정상: 펌프가 조용하고 물이 안 나와요.</p>
+      <div class="hint" data-hint="reset" hidden>USB를 뽑고, L9110의 A-IA와 A-IB를 각각 10kΩ 저항으로 GND에 연결한 뒤 다시 해 보세요. 그래도 돌면 더 진행하지 말고 알려 주세요.</div>
+    </section>
+
+    <section class="card" id="s2">
+      <h2><span class="num">2</span>동작 확인</h2>
+      <p class="why">배선이 맞는지, 펌프가 도는지 처음으로 확인해요.</p>
+      <ol class="how">
+        <li><b>1초 작동</b>을 누르면 가장 센 세기(255)로 1초 돌아요.</li>
+        <li>처음에는 호스(약 10mL)를 채우느라 물이 늦게 나오거나 조금만 나와도 정상이에요. 안 나오면 한 번 더 눌러요.</li>
+        <li>나온 모양을 골라요.</li>
+      </ol>
+      <div class="row"><button type="button" class="primary" data-act="first" data-pump>1초 작동</button></div>
+      <div class="row"><span class="label">나온 모양</span><div class="chips" data-group="first" data-shapes></div></div>
+      <div class="legend">
+        <b>물줄기</b><span>선처럼 쭉 뻗어 나와요</span>
+        <b>졸졸</b><span>끊기지 않고 흘러내려요</span>
+        <b>방울</b><span>똑똑 떨어져요</span>
+        <b>안 나옴</b><span>물이 출구까지 안 와요</span>
+      </div>
+      <div class="hint" data-hint="first" hidden>한 번 더 해 보세요. 그래도 안 나오면 USB를 뽑고 5V–VCC, GND–GND, MOTOR A 나사를 확인하세요. 펌프 소리는 나는데 물이 약하면 펌프 선 두 개를 바꿔 끼워 보세요.</div>
+      <p class="muted small">끝나면 받는 병의 물을 물통 병에 다시 부어요.</p>
+    </section>
+
+    <section class="card" id="s3">
+      <h2><span class="num">3</span>세기 찾기</h2>
+      <p class="why">세기가 셀수록 물줄기가 빨라서 흙을 파요. 물이 아직 나오는 가장 약한 세기를 찾아요.</p>
+      <ol class="how">
+        <li>위에서부터 한 줄씩 눌러요. 각각 2초 동안 돌아요.</li>
+        <li>나온 모양을 그 줄 옆에서 골라요.</li>
+        <li>다음 줄은 10초쯤 쉬었다가 눌러요. 호스의 물이 물통으로 빠지게 하려는 거예요.</li>
+        <li>'안 나옴'이 나오면 더 낮은 세기는 안 해도 돼요.</li>
+      </ol>
+      <div id="sweepList"></div>
+      <div class="hint ok" id="recBox" hidden></div>
+      <p class="muted small">끝나면 받는 병의 물을 물통 병에 다시 부어요.</p>
+    </section>
+
+    <section class="card" id="s4">
+      <h2><span class="num">4</span>흙 시험</h2>
+      <p class="why">실제 흙에 줘 봐야 파이는지 알 수 있어요.</p>
+      <ol class="how">
+        <li>화분에 흙만 채우고(씨앗은 아직) 손으로 조금 적셔 둬요. 화분 아래에 접시를 받쳐요.</li>
+        <li>화분을 책이나 상자 위에 올려 흙 표면이 물통 수면보다 3cm 이상 높게 해요. 그다음 아래 칸을 체크해요.</li>
+        <li>호스 출구를 화분 가장자리, 흙 위 5mm 이내에 테이프나 집게로 고정해요.</li>
+        <li>세기는 3단계 추천값이 저절로 들어가요. 시간은 1000ms(1초)부터 해요.</li>
+        <li><b>한 번 주기</b>를 누르고, 흙 상태를 고르고, <b>기록</b>을 눌러요. 2~3번 해 봐요.</li>
+      </ol>
+      <label class="check inline"><input type="checkbox" id="potCheck"><span>화분 흙 표면이 물통 수면보다 3cm 이상 높다 <small class="muted">4, 5단계 버튼은 이걸 체크해야 켜져요.</small></span></label>
+      <div class="row">
+        <label class="field">세기<input type="number" id="soilDuty" data-save min="0" max="255" step="1" placeholder="3단계 뒤"></label>
+        <label class="field">시간(ms)<input type="number" id="soilMs" data-save min="100" max="5000" step="100" value="1000"></label>
+        <button type="button" class="primary" data-act="soil" data-pump data-pot>한 번 주기</button>
+      </div>
+      <div class="row"><span class="label">흙 상태</span><div class="chips" data-group="soilRes" data-multi data-soil></div></div>
+      <div class="legend">
+        <b>파였다</b><span>출구 아래 흙이 움푹 들어갔어요</span>
+        <b>튀었다</b><span>흙이나 물이 화분 밖으로 튀었어요</span>
+        <b>고였다</b><span>물이 스며들지 않고 위에 고였어요</span>
+        <b>바닥으로 샜다</b><span>흙을 적시지 않고 금방 아래로 흘러나왔어요</span>
+      </div>
+      <div class="row"><label class="field grow">메모<input type="text" id="soilNote" maxlength="80"></label><button type="button" data-act="soilSave">기록</button></div>
+    </section>
+
+    <section class="card" id="s5">
+      <h2><span class="num">5</span>받침, 저면관수</h2>
+      <p class="why">4단계에서 흙이 '괜찮다'였으면 이 단계는 건너뛰어도 돼요.</p>
+      <ol class="how">
+        <li>흙이 파였다면 출구 아래에 작은 돌이나 마사토를 한 겹 놓고 다시 줘 봐요. 물이 돌에 부딪혀 퍼져요.</li>
+        <li>그래도 파이면 저면관수(아래에서 물 주기)를 해요. 화분을 접시에 올리고 출구를 접시에 둬요. 화분 바닥에 구멍이 있어야 해요. 접시는 생수병 바닥을 2cm 높이로 잘라 만들 수 있어요.</li>
+        <li>저면관수는 <b>10분 타이머</b>를 켜고, 10분 뒤 접시가 말랐는지와 흙 표면까지 젖었는지 봐요.</li>
+      </ol>
+      <div class="row">
+        <label class="field">방법<select id="baseSel" data-save><option>작은 돌</option><option>마사토</option><option>저면관수</option></select></label>
+        <label class="field">세기<input type="number" id="baseDuty" data-save min="0" max="255" step="1" placeholder="3단계 뒤"></label>
+        <label class="field">시간(ms)<input type="number" id="baseMs" data-save min="100" max="5000" step="100" value="1000"></label>
+        <button type="button" class="primary" data-act="base" data-pump data-pot>한 번 주기</button>
+      </div>
+      <div class="row"><span class="label">흙 상태</span><div class="chips" data-group="baseRes" data-multi data-soil></div></div>
+      <div class="row"><label class="field grow">메모<input type="text" id="baseNote" maxlength="80"></label><button type="button" data-act="baseSave">기록</button></div>
+      <div class="row"><button type="button" data-act="timer" id="btnTimer">10분 타이머</button><span class="muted small" id="timerText">저면관수는 10분 뒤 접시가 말랐는지, 흙 표면까지 젖었는지 봐요.</span></div>
+    </section>
+
+    <section class="card" id="s6">
+      <h2><span class="num">6</span>1회 양 재기</h2>
+      <p class="why">자동으로 물을 줄 때 한 번에 3~5mL(찻숟가락 하나)를 주려면 펌프를 몇 초 켜야 하는지 알아야 해요. 한 번은 너무 적어 저울로 재기 어려우니 10번 모아서 10으로 나눠요.</p>
+      <ol class="how">
+        <li>호스 출구를 다시 받는 병 입구에 고정해요. 호스 길이는 실제로 쓸 그대로 둬요.</li>
+        <li>받는 병을 비우고, 빈 병을 저울에 올려 0으로 맞춘 뒤 제자리에 둬요.</li>
+        <li>물통 병의 물을 300mL 선에 맞추고, 아래 '물통'을 <b>300mL 선</b>으로 골라요.</li>
+        <li><b>10회 측정 시작</b>을 눌러요. 20초마다 한 번씩 10번 나와요. 그동안 건드리지 않아요.</li>
+        <li>끝나면 받는 병을 저울에 올려 무게를 적어요. 1회 양이 저절로 계산돼요.</li>
+        <li>물통 병의 물을 덜어 빨간 최저선 바로 위까지 낮추고, '물통'을 <b>최저선 근처</b>로 바꿔 한 번 더 재요. 물이 줄면 펌프가 더 높이 올려야 해서 양이 줄어요.</li>
+      </ol>
+      <div class="row">
+        <label class="field">세기<input type="number" id="doseDuty" data-save min="0" max="255" step="1" placeholder="3단계 뒤"></label>
+        <label class="field">시간(ms)<input type="number" id="doseMs" data-save min="100" max="5000" step="100" value="1000"></label>
+        <label class="field">물통<select id="doseLevel" data-save><option>300mL 선</option><option>최저선 근처</option></select></label>
+        <button type="button" class="primary" data-act="dose" data-pump>10회 측정 시작</button>
+      </div>
+      <p class="muted small" id="doseEta"></p>
+      <div class="row" id="doseResult" hidden>
+        <label class="field">모인 물(g)<input type="number" id="doseGram" min="0" step="0.1" inputmode="decimal"></label>
+        <span class="small" id="dosePer"></span>
+        <button type="button" class="primary" data-act="doseSave">기록</button>
+      </div>
+      <div class="hint" id="doseWarn" hidden></div>
+      <p class="muted small">1회 양이 3mL보다 적으면 시간을 늘리고, 5mL보다 많으면 시간을 줄여서 다시 재요.</p>
+    </section>
+
+    <section class="card" id="results">
+      <h2>기록</h2>
+      <p class="muted small">고른 결과가 여기에 쌓여요. 다 끝나면 <b>표 복사</b>를 눌러 채팅에 붙여 주세요.</p>
+      <div class="tablewrap">
+        <table class="results">
+          <thead><tr><th>시각</th><th>단계</th><th>세기</th><th>시간 ms</th><th>조건</th><th>결과</th><th>무게 g</th><th>1회 mL</th><th></th></tr></thead>
+          <tbody id="rowsBody"></tbody>
+        </table>
+      </div>
+      <p class="muted" id="rowsEmpty">아직 기록이 없어요.</p>
+      <div class="row">
+        <button type="button" class="primary" data-act="copyMd">표 복사</button>
+        <button type="button" data-act="csv">CSV 저장</button>
+        <button type="button" class="ghost" data-act="clearRows">기록 지우기</button>
+      </div>
+    </section>
+  </div>
+
+  <aside>
+    <section class="card small">
+      <h3>펌프가 멈추지 않으면</h3>
+      <ol class="how">
+        <li>위의 빨간 <b>멈춤</b> 버튼을 누르거나 <kbd>Esc</kbd>를 눌러요.</li>
+        <li>그래도 돌면 <b>USB를 뽑아요.</b> 펌프 전원도 함께 끊겨요.</li>
+        <li>펌프를 껐는데 물이 계속 나오면 사이펀이에요. 호스 끝을 물통 수면보다 높이 들어요.</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h3>직접 조작</h3>
+      <p class="muted small">단계 밖에서 따로 시험할 때 써요.</p>
+      <div class="row tight">
+        <label class="field">세기<input type="number" id="manDuty" data-save min="0" max="255" step="1" value="160"></label>
+        <label class="field">시간(ms)<input type="number" id="manMs" data-save min="100" max="5000" step="100" value="1000"></label>
+      </div>
+      <div class="row tight">
+        <button type="button" data-act="manPulse" data-pump>작동</button>
+        <button type="button" data-act="sensors" data-board>센서 읽기</button>
+      </div>
+      <p class="small mono" id="sensorText">센서를 연결하기 전에는 의미 없는 값이 나와요.</p>
+      <div class="row tight">
+        <input type="text" id="rawCmd" class="grow" placeholder="명령 (h, r, l, d 150)" maxlength="12" autocomplete="off" spellcheck="false">
+        <button type="button" data-act="raw" data-board>보내기</button>
+      </div>
+      <p class="small muted">보드 세기: <span id="boardDuty">-</span></p>
+    </section>
+
+    <section class="card">
+      <h3>시리얼 로그</h3>
+      <p class="muted small">보드가 보낸 글자예요. 문제가 생기면 '로그 저장'으로 저장해 보내 주세요.</p>
+      <div class="log" id="log"></div>
+      <div class="row tight">
+        <button type="button" class="small" data-act="saveLog">로그 저장</button>
+        <button type="button" class="small ghost" data-act="clearLog">지우기</button>
+      </div>
+    </section>
+
+    <section class="card small">
+      <h3>알아 두기</h3>
+      <ul class="tips">
+        <li>단계가 끝날 때마다 받는 병의 물을 물통 병에 다시 부어요.</li>
+        <li>물이 빨간 최저선 아래로 내려가면 멈추고 물을 채워요.</li>
+        <li>펌프가 켜질 때 보드가 다시 시작되면 펌프 전원을 따로 써야 해요.</li>
+        <li>측정 중에 페이지를 닫아도 서버가 20초 안에 펌프를 멈춰요.</li>
+        <li>업로드하거나 다른 프로그램이 포트를 쓰려면 먼저 '연결 끊기'를 눌러요.</li>
+      </ul>
+    </section>
+  </aside>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const HELP_LINE = 'h 도움말 | r 읽기 | m 연속 읽기 | l LED | p <ms> 1회 | t <ms> 10회 | d <0~255> 속도 | s 정지';
+  const BANNER_RE = /스마트팜 시험 스케치/;
+  const SWEEP = [220, 190, 160, 130, 100];
+  const SHAPES = ['물줄기', '졸졸', '방울', '안 나옴'];
+  const SOIL = ['괜찮다', '파였다', '튀었다', '고였다', '바닥으로 샜다'];
+  const GAP_MS = 20000;
+  const PULSES = 10;
+  const MIN_MS = 100;
+  const MAX_MS = 5000;
+  const STORE_KEY = 'smartfarm.pumpTest.v1';
+  const TOKEN = (document.querySelector('meta[name="pump-token"]') || {}).content || '';
+  const HAS_BRIDGE = TOKEN !== '' && TOKEN.indexOf('PUMP_TOKEN') < 0;
+
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  class OpError extends Error {
+    constructor(kind, message) { super(message); this.kind = kind; }
+  }
+
+  // ---------- 저장 ----------
+  function defaults() { return { groups: {}, inputs: {}, rows: [], prep: {} }; }
+  function load() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (saved && typeof saved === 'object') return Object.assign(defaults(), saved);
+    } catch (e) { /* 새로 시작 */ }
+    return defaults();
+  }
+  const data = load();
+  function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch (e) { /* 저장 못 함 */ } }
+
+  // ---------- 상태 ----------
+  const S = {
+    mode: null,            // 'bridge' | 'demo'
+    boardLink: false,
+    bridgeUp: HAS_BRIDGE,
+    linkEpoch: 0,
+    scale: 1,
+    busy: false,
+    busyLabel: '',
+    duty: null,
+    checks: {},
+    pulseTimes: [],
+    lastDose: null,
+  };
+  let transport = null;
+  const isConnected = () => S.mode === 'demo' || (S.mode === 'bridge' && S.boardLink);
+  const checksOk = () => ['water', 'outlet', 'height', 'dry'].every((k) => S.checks[k]);
+
+  // ---------- 알림, 로그 ----------
+  let msgTimer = null;
+  function say(text, kind) {
+    const el = $('msg');
+    el.hidden = false;
+    el.className = 'msg ' + (kind || 'info');
+    el.textContent = text;
+    clearTimeout(msgTimer);
+    if (!kind || kind === 'info') msgTimer = setTimeout(() => { el.hidden = true; }, 9000);
+  }
+
+  const logText = [];
+  function log(text, cls) {
+    const kind = cls || 'rx';
+    const prefix = kind === 'tx' ? '> ' : kind === 'sys' ? '# ' : '';
+    logText.push(new Date().toTimeString().slice(0, 8) + ' ' + prefix + text);
+    if (logText.length > 3000) logText.shift();
+    const box = $('log');
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    const div = document.createElement('div');
+    div.className = kind;
+    div.textContent = prefix + text;
+    box.appendChild(div);
+    while (box.childElementCount > 400) box.firstElementChild.remove();
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+
+  // ---------- 보드 출력 처리 ----------
+  let lineSeq = 0;
+  const history = [];
+  const waiters = new Set();
+
+  function onLine(text, kind, at) {
+    if (kind === 'sys') { log(text, 'sys'); return; }
+    if (kind === 'tx') return;
+    const line = String(text).replace(/\s+$/, '');
+    const seq = ++lineSeq;
+    history.push({ seq, line });
+    if (history.length > 600) history.shift();
+    log(line, 'rx');
+    for (const w of Array.from(waiters)) {
+      if (seq <= w.since) continue;
+      const m = line.match(w.re);
+      if (m) { m.seq = seq; w.finish(); w.resolve(m); }
+    }
+    let m;
+    if ((m = line.match(/^속도 = (\d+)$/))) setBoardDuty(+m[1]);
+    if ((m = line.match(/^펄스 (\d+)\/(\d+)/))) onPulse(+m[1], +m[2], typeof at === 'number' ? at : performance.now());
+    if ((m = line.match(/^soil=(\d+) light=(\d+) water=(\d+)/))) {
+      $('sensorText').textContent = `토양 ${m[1]} · 빛 ${m[2]} · 물높이 ${m[3]}`;
+    }
+    if (BANNER_RE.test(line)) {
+      setBoardDuty(255);
+      const err = new OpError('reboot', '작업 중에 보드가 다시 시작됐어요. 펌프가 켜질 때 전원이 부족했을 수 있어요. 펌프 전원을 따로 쓰는 것을 검토하세요.');
+      for (const w of Array.from(waiters)) if (w.critical) w.fail(err);
+    }
+  }
+
+  function waitFor(re, ms, since, what, critical) {
+    for (const h of history) {
+      if (h.seq <= since) continue;
+      const m = h.line.match(re);
+      if (m) { m.seq = h.seq; return Promise.resolve(m); }
+    }
+    return new Promise((resolve, reject) => {
+      const w = { re, since, resolve, critical: !!critical };
+      const timer = setTimeout(() => { waiters.delete(w); reject(new OpError('timeout', what)); }, ms);
+      w.finish = () => { clearTimeout(timer); waiters.delete(w); };
+      w.fail = (err) => { w.finish(); reject(err); };
+      waiters.add(w);
+    });
+  }
+  function failWaiters(err) { for (const w of Array.from(waiters)) w.fail(err); }
+
+  function setBoardDuty(duty) { S.duty = duty; $('boardDuty').textContent = String(duty); }
+
+  function onPulse(i, n, at) {
+    S.pulseTimes[i] = at;
+    if (S.busy) { S.busyLabel = `10회 측정 중 · 펄스 ${i}/${n}`; renderStatus(); }
+  }
+
+  async function send(cmd) {
+    if (!transport) throw new OpError('closed', '보드가 연결돼 있지 않아요.');
+    log(cmd, 'tx');
+    await transport.send(cmd);
+  }
+
+  // ---------- 보드 명령 ----------
+  async function setDuty(duty) {
+    const since = lineSeq;
+    await send('d ' + duty);
+    const m = await waitFor(/^속도 = (\d+)$/, 2500, since, '세기 설정에 대한 응답이 없어요.', true);
+    if (+m[1] !== duty) throw new OpError('mismatch', `세기 전달이 잘못됐어요 (보낸 값 ${duty}, 받은 값 ${m[1]}). 다시 해 보세요.`);
+  }
+
+  async function pulse(duty, ms) {
+    await setDuty(duty);
+    const since = lineSeq;
+    await send('p ' + ms);
+    const st = await waitFor(/^펌프 (\d+)ms, 속도 (\d+)$/, 2500, since, '펌프 작동에 대한 응답이 없어요.', true);
+    if (+st[1] !== ms || +st[2] !== duty) {
+      throw new OpError('mismatch', `명령이 잘못 전달됐어요 (보낸 값 세기 ${duty}, ${ms}ms / 받은 값 세기 ${st[2]}, ${st[1]}ms).`);
+    }
+    startCountdown(ms * S.scale, '펌프 작동');
+    const end = await waitFor(/^(완료|정지)$/, ms * S.scale + 5000, st.seq, '펌프가 끝났다는 응답이 없어요.', true);
+    return end[1] === '완료' ? 'done' : 'stopped';
+  }
+
+  async function series(duty, ms) {
+    await setDuty(duty);
+    S.pulseTimes = [];
+    const since = lineSeq;
+    await send('t ' + ms);
+    const st = await waitFor(/^호스가 빈 상태에서 시작합니다/, 2500, since, '10회 측정이 시작되지 않았어요.', true);
+    const total = (PULSES * ms + (PULSES - 1) * GAP_MS) * S.scale;
+    startCountdown(total, '10회 측정');
+    const end = await waitFor(/^(완료\. 나온 물의 무게|정지\. 이번 측정값은)/, total + 10000, st.seq, '10회 측정이 끝났다는 응답이 없어요.', true);
+    const result = end[1].startsWith('완료') ? 'done' : 'stopped';
+    let suspicious = false;
+    const t1 = S.pulseTimes[1];
+    const t2 = S.pulseTimes[2];
+    if (result === 'done' && t1 !== undefined && t2 !== undefined) {
+      const expected = (ms + GAP_MS) * S.scale;
+      const tolerance = S.mode === 'demo' ? 80 : 400;
+      suspicious = Math.abs(t2 - t1 - expected) > tolerance;
+    }
+    return { result, suspicious };
+  }
+
+  async function resetBoard() {
+    const since = lineSeq;
+    log('리셋', 'tx');
+    await transport.reset();
+    await waitFor(/스마트팜 시험 스케치|^h 도움말 \|/, 6000, since, '다시 시작했다는 메시지를 못 받았어요. 로그를 확인하세요.');
+    setBoardDuty(255);
+  }
+
+  async function readSensors() {
+    const since = lineSeq;
+    await send('r');
+    await waitFor(/^soil=\d+ light=\d+ water=\d+/, 2500, since, '센서 값을 못 받았어요.');
+  }
+
+  async function stopNow() {
+    if (!transport) return;
+    log('멈춤', 'tx');
+    try { await transport.stop(); } catch (e) { say('멈춤을 보내지 못했어요. 바로 USB를 뽑으세요.', 'error'); }
+  }
+
+  async function op(label, fn, opts) {
+    const pump = !!(opts && opts.pump);
+    if (!isConnected()) { say('먼저 보드를 연결하거나 데모를 켜세요.', 'warn'); return undefined; }
+    if (S.busy) return undefined;
+    if (pump && !checksOk()) {
+      say('안전 확인 네 가지를 먼저 체크하세요.', 'warn');
+      $('safety').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return undefined;
+    }
+    S.busy = true;
+    S.busyLabel = label;
+    refresh();
+    try {
+      return await fn();
+    } catch (e) {
+      const isOp = e instanceof OpError;
+      let text = isOp ? e.message : '오류: ' + (e && e.message ? e.message : e);
+      if (pump && (!isOp || (e.kind !== 'reboot' && e.kind !== 'closed'))) {
+        try { await transport.stop(); } catch (ignored) { /* 연결 끊김 */ }
+        text += ' 안전을 위해 멈춤을 보냈어요.';
+      }
+      say(text, 'error');
+      return undefined;
+    } finally {
+      stopCountdown();
+      S.busy = false;
+      S.busyLabel = '';
+      refresh();
+    }
+  }
+
+  // ---------- 진행 표시 ----------
+  let countdown = null;
+  function fmtLeft(ms) {
+    const s = Math.ceil(ms / 1000);
+    if (s >= 60) return `${Math.floor(s / 60)}분 ${s % 60}초`;
+    return `${(Math.max(0, ms) / 1000).toFixed(1)}초`;
+  }
+  function startCountdown(total, label) {
+    stopCountdown();
+    const t0 = performance.now();
+    const prog = $('prog');
+    prog.hidden = false;
+    const tick = () => {
+      const el = performance.now() - t0;
+      prog.value = total > 0 ? Math.min(1, el / total) : 1;
+      $('statusSub').textContent = `${label} · ${fmtLeft(Math.max(0, total - el))} 남음`;
+    };
+    tick();
+    countdown = setInterval(tick, 100);
+  }
+  function stopCountdown() {
+    if (countdown) clearInterval(countdown);
+    countdown = null;
+    $('prog').hidden = true;
+    $('statusSub').textContent = '';
+  }
+
+  // ---------- 페이지 서버 ----------
+  const bridge = {
+    cursor: -1,
+    first: true,
+    lastError: '',
+    async api(path, body) {
+      let r;
+      try {
+        r = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Pump-Token': TOKEN },
+          body: JSON.stringify(body || {}),
+          cache: 'no-store',
+        });
+      } catch (e) {
+        throw new OpError('bridge', '페이지 서버에 연결할 수 없어요. 서버가 켜져 있는지 확인하세요.');
+      }
+      let j = {};
+      try { j = await r.json(); } catch (e) { /* 빈 응답 */ }
+      if (!r.ok || j.ok === false) throw new OpError('bridge', j.error || `서버 오류 (${r.status})`);
+      return j;
+    },
+    async loop() {
+      for (;;) {
+        const epoch = S.linkEpoch;
+        try {
+          const r = await fetch(`/lines?since=${this.cursor}&wait=10`, { headers: { 'X-Pump-Token': TOKEN }, cache: 'no-store' });
+          let j = {};
+          try { j = await r.json(); } catch (e) { /* 빈 응답 */ }
+          if (!r.ok) throw new OpError('bridge', j.error || `서버 오류 (${r.status})`);
+          S.bridgeUp = true;
+          this.lastError = '';
+          if (epoch === S.linkEpoch) setBoardLink(!!j.connected, j.error || '', this.first);
+          this.first = false;
+          for (const l of j.lines || []) if (S.mode === 'bridge') onLine(l.text, l.kind, l.t);
+          this.cursor = j.seq;
+          renderStatus();
+        } catch (e) {
+          const text = e instanceof OpError ? e.message : '페이지 서버와 연결이 끊겼어요. 서버가 켜져 있는지 확인하세요.';
+          S.bridgeUp = false;
+          if (S.mode === 'bridge') setBoardLink(false, text, false);
+          if (text !== this.lastError) { this.lastError = text; say(text, 'error'); }
+          renderStatus();
+          await sleep(2000);
+        }
+      }
+    },
+  };
+
+  const bridgeTransport = {
+    send: (cmd) => bridge.api('/send', { text: cmd }),
+    stop: () => bridge.api('/stop'),
+    reset: () => bridge.api('/reset'),
+    close: () => bridge.api('/disconnect'),
+  };
+
+  function setBoardLink(linked, error, firstPoll) {
+    const was = S.boardLink;
+    S.boardLink = linked;
+    if (linked && S.mode === null && firstPoll) {
+      S.mode = 'bridge';
+      transport = bridgeTransport;
+      say('이미 열려 있는 보드 연결을 이어서 써요.', 'info');
+    }
+    if (!linked && was && S.mode === 'bridge') {
+      S.mode = null;
+      transport = null;
+      S.duty = null;
+      failWaiters(new OpError('closed', '보드 연결이 끊겼어요.'));
+      say((error || '보드 연결이 끊겼어요.') + ' 펌프가 멈췄는지 확인하세요.', 'error');
+    }
+    refresh();
+  }
+
+  async function connectBoard() {
+    if (!HAS_BRIDGE) { say('보드와 연결하려면 Mac에서 페이지 서버를 켜고 그 주소로 여세요.', 'warn'); return; }
+    if (S.busy) return;
+    if (S.mode === 'demo') await endDemo();
+    S.busy = true;
+    S.busyLabel = '보드 연결 중';
+    refresh();
+    try {
+      await bridge.api('/connect');
+      S.linkEpoch++;
+      S.mode = 'bridge';
+      transport = bridgeTransport;
+      S.boardLink = true;
+      S.duty = null;
+      refresh();
+      // 포트를 열 때 보드가 다시 시작될 수 있어 잠깐 기다린다.
+      try { await waitFor(BANNER_RE, 1500, lineSeq, ''); } catch (e) { /* 다시 시작 안 함 */ }
+      const since = lineSeq;
+      await send('h');
+      await waitFor(/^h 도움말 \|/, 3000, since, '보드 응답이 없어요.');
+      say('보드가 응답해요. 안전 확인을 마치고 1단계부터 하세요.', 'info');
+    } catch (e) {
+      if (e.kind === 'timeout') say('포트는 열었지만 보드 응답이 없어요. 1단계의 리셋을 누르거나 USB를 다시 꽂아 보세요.', 'warn');
+      else say(e.message || String(e), 'error');
+    } finally {
+      S.busy = false;
+      S.busyLabel = '';
+      refresh();
+    }
+  }
+
+  async function disconnect() {
+    if (S.busy) await stopNow();
+    const t = transport;
+    const was = S.mode;
+    S.mode = null;
+    transport = null;
+    S.duty = null;
+    S.boardLink = false;
+    failWaiters(new OpError('closed', '연결을 끊었어요.'));
+    refresh();
+    try {
+      if (t) await t.close();
+      S.linkEpoch++;
+    } catch (e) {
+      say(e.message || String(e), 'error');
+      return;
+    }
+    say(was === 'demo' ? '데모를 끝냈어요.' : '연결을 끊었어요. 이제 다른 프로그램이 포트를 쓸 수 있어요.', 'info');
+  }
+
+  // ---------- 데모 (가상 보드) ----------
+  class Sim {
+    constructor() {
+      this.duty = 255;
+      this.running = false;
+      this.stopFlag = false;
+      this.inbuf = '';
+      this.epoch = 0;
+      this.alive = true;
+      this.monitor = null;
+      this.bootTimer = null;
+      this.boot();
+    }
+    get k() { return S.scale; }
+    out(text) { setTimeout(() => { if (this.alive) onLine(text, 'rx', performance.now()); }, 3); }
+    boot() {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = setTimeout(() => {
+        this.out('ets Jun  8 2016 00:22:57');
+        this.out('rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)');
+        this.out('스마트팜 시험 스케치. 펌프는 물에 잠긴 상태에서만 작동하세요.');
+        this.out(HELP_LINE);
+      }, 500 * this.k);
+    }
+    reset() {
+      this.epoch++;
+      this.running = false;
+      this.stopFlag = false;
+      this.duty = 255;
+      this.inbuf = '';
+      this.setMonitor(false, false);
+      this.boot();
+    }
+    shutdown() {
+      this.alive = false;
+      this.epoch++;
+      this.running = false;
+      this.setMonitor(false, false);
+      clearTimeout(this.bootTimer);
+    }
+    receive(text) {
+      if (!this.alive) return;
+      if (this.running) { if (text.indexOf('s') >= 0) this.stopFlag = true; return; }
+      this.inbuf += text;
+      let i;
+      while (!this.running && (i = this.inbuf.indexOf('\n')) >= 0) {
+        const cmd = this.inbuf.slice(0, i).trim();
+        this.inbuf = this.inbuf.slice(i + 1);
+        this.handle(cmd);
+      }
+      if (this.running && this.inbuf) {
+        if (this.inbuf.indexOf('s') >= 0) this.stopFlag = true;
+        this.inbuf = '';
+      }
+    }
+    async wait(ms, ep) {
+      const end = performance.now() + ms * this.k;
+      while (performance.now() < end) {
+        if (this.stopFlag || ep !== this.epoch) return false;
+        await sleep(5);
+      }
+      return !this.stopFlag && ep === this.epoch;
+    }
+    sensorLine() {
+      const r = (a, b) => a + Math.floor(Math.random() * (b - a));
+      return `soil=${r(60, 100)} light=${r(40, 70)} water=${r(230, 260)}`;
+    }
+    setMonitor(on, announce) {
+      if (this.monitor) clearInterval(this.monitor);
+      this.monitor = on ? setInterval(() => this.out(this.sensorLine()), 1000 * this.k) : null;
+      if (announce) this.out(on ? '연속 읽기 켬' : '연속 읽기 끔');
+    }
+    handle(cmd) {
+      if (!cmd) return;
+      const c = cmd[0];
+      const arg = cmd.slice(1).trim();
+      const v = parseInt(arg, 10) || 0;
+      if (c === 'r') this.out(this.sensorLine());
+      else if (c === 'm') this.setMonitor(!this.monitor, true);
+      else if (c === 'l') {
+        this.out('빨강');
+        setTimeout(() => this.out('초록'), 700 * this.k);
+        setTimeout(() => this.out('파랑'), 1400 * this.k);
+      } else if (c === 'd') {
+        if (arg.length) this.duty = Math.max(0, Math.min(255, v));
+        this.out('속도 = ' + this.duty);
+      } else if (c === 'p' || c === 't') {
+        if (v <= 0) { this.out('작동 시간을 ms로 입력하세요. 예: p 500'); return; }
+        let ms = v;
+        if (ms > MAX_MS) { ms = MAX_MS; this.out('상한 적용: ' + ms); }
+        if (c === 'p') this.single(ms); else this.series(ms);
+      } else if (c === 's') this.out('정지');
+      else this.out(HELP_LINE);
+    }
+    async single(ms) {
+      const ep = this.epoch;
+      this.running = true;
+      this.stopFlag = false;
+      this.out(`펌프 ${ms}ms, 속도 ${this.duty}`);
+      const ok = await this.wait(ms, ep);
+      if (ep !== this.epoch) return;
+      this.running = false;
+      this.stopFlag = false;
+      this.out(ok ? '완료' : '정지');
+    }
+    async series(ms) {
+      const ep = this.epoch;
+      this.running = true;
+      this.stopFlag = false;
+      this.out('호스가 빈 상태에서 시작합니다. 정지: s');
+      for (let i = 1; i <= PULSES; i++) {
+        this.out(`펄스 ${i}/${PULSES}`);
+        let ok = await this.wait(ms, ep);
+        if (ok && i < PULSES) ok = await this.wait(GAP_MS, ep);
+        if (ep !== this.epoch) return;
+        if (!ok) {
+          this.running = false;
+          this.stopFlag = false;
+          this.out('정지. 이번 측정값은 쓰지 마세요.');
+          return;
+        }
+      }
+      this.running = false;
+      this.out('완료. 나온 물의 무게(g)를 10으로 나누면 1회 토출량(mL)입니다.');
+    }
+  }
+
+  function makeSimTransport() {
+    const sim = new Sim();
+    window.__pumpSim = sim;
+    return {
+      send: async (cmd) => sim.receive(cmd + '\n'),
+      stop: async () => { for (let i = 0; i < 3; i++) sim.receive('s\n'); },
+      reset: async () => sim.reset(),
+      close: async () => sim.shutdown(),
+    };
+  }
+
+  async function startDemo() {
+    if (S.busy) return;
+    if (S.mode === 'bridge') await disconnect();
+    S.mode = 'demo';
+    S.scale = $('fastDemo').checked ? 0.1 : 1;
+    S.duty = null;
+    transport = makeSimTransport();
+    say('데모예요. 가상 보드라 펌프는 실제로 돌지 않아요. 안전 확인을 체크하고 단계를 눌러 보세요.', 'info');
+    refresh();
+  }
+
+  async function endDemo() {
+    if (S.mode !== 'demo') return;
+    const t = transport;
+    S.mode = null;
+    transport = null;
+    failWaiters(new OpError('closed', '데모를 끝냈어요.'));
+    await t.close();
+  }
+
+  // ---------- 단계 ----------
+  function readInt(id, lo, hi, message) {
+    const el = $(id);
+    const v = Number(el.value);
+    if (el.value === '' || !Number.isInteger(v) || v < lo || v > hi) { say(message, 'warn'); el.focus(); return null; }
+    return v;
+  }
+  const readDuty = (id) => readInt(id, 0, 255, '세기는 0~255 사이 정수로 적어 주세요.');
+  const readMs = (id) => readInt(id, MIN_MS, MAX_MS, `시간은 ${MIN_MS}~${MAX_MS} 사이 정수(ms)로 적어 주세요.`);
+
+  async function actReset() {
+    const ok = await op('리셋 중', async () => { await resetBoard(); return true; }, { pump: true });
+    if (ok) say('보드를 다시 시작했어요. 그동안 펌프가 돌았는지 골라 주세요.', 'info');
+  }
+
+  async function actFirst() {
+    const r = await op('펌프 작동 중 · 세기 255', () => pulse(255, 1000), { pump: true });
+    if (r === 'done') say('나온 모양을 골라 주세요.', 'info');
+    else if (r === 'stopped') say('중간에 멈췄어요.', 'info');
+  }
+
+  async function actSweep(level) {
+    const r = await op(`펌프 작동 중 · 세기 ${level}`, () => pulse(level, 2000), { pump: true });
+    if (r === 'done') say(`세기 ${level}에서 나온 모양을 골라 주세요.`, 'info');
+    else if (r === 'stopped') say('중간에 멈췄어요.', 'info');
+  }
+
+  async function actSoil(prefix) {
+    const duty = readDuty(prefix + 'Duty');
+    if (duty === null) return;
+    const ms = readMs(prefix + 'Ms');
+    if (ms === null) return;
+    const r = await op(`펌프 작동 중 · 세기 ${duty}`, () => pulse(duty, ms), { pump: true });
+    if (r === 'done') say('흙 상태를 고르고 기록을 누르세요.', 'info');
+    else if (r === 'stopped') say('중간에 멈췄어요.', 'info');
+  }
+
+  function saveSoil(prefix) {
+    const picked = data.groups[prefix + 'Res'] || [];
+    if (!picked.length) { say('흙 상태를 하나 이상 고르세요.', 'warn'); return; }
+    const duty = readDuty(prefix + 'Duty');
+    if (duty === null) return;
+    const ms = readMs(prefix + 'Ms');
+    if (ms === null) return;
+    const cond = prefix === 'soil' ? '받침 없음' : $('baseSel').value;
+    addRow({
+      step: prefix === 'soil' ? '4 흙 시험' : '5 받침·저면관수',
+      duty, ms, cond,
+      result: picked.join(', '),
+      note: $(prefix + 'Note').value.trim(),
+    });
+    data.groups[prefix + 'Res'] = [];
+    $(prefix + 'Note').value = '';
+    save();
+    renderChips();
+    const bad = picked.some((v) => v !== '괜찮다');
+    if (prefix === 'soil' && bad) say('흙이 괜찮지 않았어요. 5단계에서 받침을 놓고 다시 해 보세요.', 'info');
+    else say('기록했어요.', 'info');
+  }
+
+  async function actDose() {
+    const duty = readDuty('doseDuty');
+    if (duty === null) return;
+    const ms = readMs('doseMs');
+    if (ms === null) return;
+    $('doseResult').hidden = true;
+    $('doseWarn').hidden = true;
+    const r = await op('10회 측정 중', () => series(duty, ms), { pump: true });
+    if (!r) return;
+    if (r.result === 'stopped') { showDoseWarn('중간에 멈췄어요. 이번 값은 쓰지 마세요.'); return; }
+    if (r.suspicious) { showDoseWarn('펄스 간격이 예상과 달라요. 명령이 깨졌을 수 있으니 이번 값은 쓰지 말고 다시 재세요.'); return; }
+    S.lastDose = { duty, ms, level: $('doseLevel').value };
+    $('doseResult').hidden = false;
+    $('doseGram').value = '';
+    updateDosePer();
+    $('doseGram').focus();
+    say('모인 물의 무게를 적고 기록을 누르세요.', 'info');
+  }
+
+  function showDoseWarn(text) { const el = $('doseWarn'); el.hidden = false; el.textContent = text; }
+
+  function saveDose() {
+    const el = $('doseGram');
+    const g = Number(el.value);
+    if (el.value === '' || !Number.isFinite(g) || g < 0 || g > 2000) { say('무게를 g 단위 숫자로 적어 주세요.', 'warn'); el.focus(); return; }
+    const d = S.lastDose;
+    if (!d) return;
+    const per = g / PULSES;
+    addRow({ step: '6 1회 양', duty: d.duty, ms: d.ms, cond: d.level, gram: g, per });
+    $('doseResult').hidden = true;
+    S.lastDose = null;
+    say(`기록했어요. 1회 약 ${per.toFixed(1)}mL예요.`, 'info');
+  }
+
+  function updateDosePer() {
+    const el = $('doseGram');
+    const g = Number(el.value);
+    if (el.value === '' || !Number.isFinite(g) || g < 0) { $('dosePer').textContent = ''; return; }
+    const per = g / PULSES;
+    const judge = per < 3 ? '목표(3~5mL)보다 적어요. 시간을 늘려 보세요.'
+      : per > 5 ? '목표(3~5mL)보다 많아요. 시간이나 세기를 줄여 보세요.'
+      : '목표 범위(3~5mL)예요.';
+    $('dosePer').textContent = `1회 약 ${per.toFixed(1)}mL · ${judge}`;
+  }
+
+  function updateDoseEta() {
+    const ms = Number($('doseMs').value);
+    if (!Number.isInteger(ms) || ms < MIN_MS || ms > MAX_MS) { $('doseEta').textContent = ''; return; }
+    $('doseEta').textContent = `모두 약 ${fmtLeft(PULSES * ms + (PULSES - 1) * GAP_MS)} 걸려요. 시작하기 전에 호스가 비어 있어야 해요.`;
+  }
+
+  async function actManual() {
+    const duty = readDuty('manDuty');
+    if (duty === null) return;
+    const ms = readMs('manMs');
+    if (ms === null) return;
+    const r = await op(`펌프 작동 중 · 세기 ${duty}`, () => pulse(duty, ms), { pump: true });
+    if (r === 'stopped') say('중간에 멈췄어요.', 'info');
+  }
+
+  async function actRaw() {
+    const input = $('rawCmd');
+    const cmd = input.value.trim();
+    if (!cmd) return;
+    if (/^[pt]/i.test(cmd)) { say('펌프 작동은 버튼으로 하세요. 버튼은 세기 확인과 멈춤을 함께 처리해요.', 'warn'); return; }
+    const done = await op('명령 보내는 중', async () => { await send(cmd); await sleep(300); return true; });
+    if (done) input.value = '';
+  }
+
+  let timer = null;
+  function toggleTimer() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+      $('btnTimer').textContent = '10분 타이머';
+      $('timerText').textContent = '타이머를 껐어요.';
+      return;
+    }
+    const end = Date.now() + 10 * 60 * 1000;
+    $('btnTimer').textContent = '타이머 끄기';
+    const tick = () => {
+      const left = end - Date.now();
+      if (left <= 0) {
+        clearInterval(timer);
+        timer = null;
+        $('btnTimer').textContent = '10분 타이머';
+        $('timerText').textContent = '10분 지났어요. 접시가 말랐는지, 흙 표면까지 젖었는지 보세요.';
+        say('저면관수 10분이 지났어요. 접시와 흙 표면을 확인하세요.', 'warn');
+        return;
+      }
+      $('timerText').textContent = `남은 시간 ${fmtLeft(left)}`;
+    };
+    tick();
+    timer = setInterval(tick, 500);
+  }
+
+  // ---------- 고르기, 추천 ----------
+  function fillChips(group, values) {
+    for (const v of values) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.dataset.val = v;
+      b.textContent = v;
+      group.appendChild(b);
+    }
+  }
+
+  function onChip(chip) {
+    const groupEl = chip.closest('[data-group]');
+    const group = groupEl.dataset.group;
+    const val = chip.dataset.val;
+    if (groupEl.hasAttribute('data-multi')) {
+      let arr = Array.isArray(data.groups[group]) ? data.groups[group].slice() : [];
+      if (arr.includes(val)) arr = arr.filter((v) => v !== val);
+      else if (val === '괜찮다') arr = [val];
+      else arr = arr.filter((v) => v !== '괜찮다').concat(val);
+      data.groups[group] = arr;
+    } else {
+      data.groups[group] = data.groups[group] === val ? '' : val;
+    }
+    save();
+    renderChips();
+    onGroupChanged(group);
+  }
+
+  function onGroupChanged(group) {
+    const v = data.groups[group];
+    if (group === 'reset') {
+      if (v) addRow({ step: '1 리셋 확인', result: v }, 'reset'); else removeRow('reset');
+    } else if (group === 'first') {
+      if (v) addRow({ step: '2 동작 확인', duty: 255, ms: 1000, result: v }, 'first'); else removeRow('first');
+    } else if (group.indexOf('sweep-') === 0) {
+      const level = +group.slice(6);
+      if (v) addRow({ step: '3 세기 찾기', duty: level, ms: 2000, result: v }, group); else removeRow(group);
+      renderRec();
+    }
+    renderHints();
+  }
+
+  function renderChips() {
+    document.querySelectorAll('[data-group]').forEach((g) => {
+      const v = data.groups[g.dataset.group];
+      g.querySelectorAll('.chip').forEach((c) => {
+        const on = Array.isArray(v) ? v.includes(c.dataset.val) : v === c.dataset.val;
+        c.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    });
+  }
+
+  function renderHints() {
+    document.querySelector('[data-hint="reset"]').hidden = data.groups.reset !== '움찔했다';
+    document.querySelector('[data-hint="first"]').hidden = data.groups.first !== '안 나옴';
+  }
+
+  function recommend() {
+    const sw = (lv) => data.groups['sweep-' + lv];
+    const finished = SWEEP.every((lv) => sw(lv)) || SWEEP.some((lv) => sw(lv) === '안 나옴');
+    if (!finished) return null;
+    const asc = SWEEP.slice().sort((a, b) => a - b);
+    const ladder = asc.concat([255]);
+    const trickle = asc.find((lv) => sw(lv) === '졸졸');
+    if (trickle !== undefined) {
+      const rec = ladder[Math.min(ladder.indexOf(trickle) + 1, ladder.length - 1)];
+      return { duty: rec, text: `추천 세기 ${rec}. 졸졸 나온 가장 약한 세기(${trickle})보다 한 단계 높게 잡았어요. 물통 수위가 내려가도 나오게 하려는 거예요.` };
+    }
+    const stream = asc.find((lv) => sw(lv) === '물줄기');
+    if (stream !== undefined) {
+      return { duty: stream, text: `졸졸 나온 단계가 없어요. 물줄기가 나온 가장 약한 세기 ${stream}에서 시작하고, 직접 조작에서 ${Math.max(0, stream - 15)} 정도도 시험해 보세요.` };
+    }
+    return { duty: null, text: '물이 제대로 나온 단계가 없어요. 2단계부터 배선과 펌프를 확인하세요.' };
+  }
+
+  function renderRec() {
+    const rec = recommend();
+    const box = $('recBox');
+    box.hidden = !rec;
+    if (rec) box.textContent = rec.text;
+    for (const id of ['soilDuty', 'baseDuty', 'doseDuty']) {
+      const user = data.inputs[id];
+      if (user === undefined || user === '') $(id).value = rec && rec.duty !== null ? rec.duty : '';
+    }
+    refreshDone();
+  }
+
+  // ---------- 기록 ----------
+  function addRow(row, key) {
+    const r = Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), key: key || null, time: new Date().toISOString() }, row);
+    const i = key ? data.rows.findIndex((x) => x.key === key) : -1;
+    if (i >= 0) data.rows[i] = r; else data.rows.push(r);
+    save();
+    renderRows();
+    refreshDone();
+  }
+
+  function removeRow(key) {
+    data.rows = data.rows.filter((x) => x.key !== key);
+    save();
+    renderRows();
+    refreshDone();
+  }
+
+  function deleteRow(id) {
+    const r = data.rows.find((x) => x.id === id);
+    if (!r) return;
+    data.rows = data.rows.filter((x) => x.id !== id);
+    if (r.key) { delete data.groups[r.key]; renderChips(); renderHints(); renderRec(); }
+    save();
+    renderRows();
+    refreshDone();
+  }
+
+  function clearRows() {
+    if (!data.rows.length) return;
+    if (!window.confirm('기록을 모두 지울까요? 되돌릴 수 없어요.')) return;
+    data.rows = [];
+    data.groups = {};
+    save();
+    renderChips();
+    renderHints();
+    renderRec();
+    renderRows();
+    refreshDone();
+    say('기록을 지웠어요.', 'info');
+  }
+
+  const HEAD = ['시각', '단계', '세기', '시간 ms', '조건', '결과', '무게 g', '1회 mL'];
+  function fmtTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function cells(r) {
+    const blank = (v) => (v === undefined || v === null ? '' : v);
+    return [
+      fmtTime(r.time), r.step, blank(r.duty), blank(r.ms), blank(r.cond),
+      [r.result, r.note].filter(Boolean).join(' · '),
+      blank(r.gram), typeof r.per === 'number' ? r.per.toFixed(1) : '',
+    ];
+  }
+
+  function renderRows() {
+    const body = $('rowsBody');
+    body.textContent = '';
+    for (const r of data.rows) {
+      const tr = document.createElement('tr');
+      for (const c of cells(r)) {
+        const td = document.createElement('td');
+        td.textContent = String(c);
+        tr.appendChild(td);
+      }
+      const td = document.createElement('td');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'small ghost';
+      b.textContent = '삭제';
+      b.dataset.act = 'delRow';
+      b.dataset.id = r.id;
+      td.appendChild(b);
+      tr.appendChild(td);
+      body.appendChild(tr);
+    }
+    $('rowsEmpty').hidden = data.rows.length > 0;
+  }
+
+  function refreshDone() {
+    const has = (p) => data.rows.some((r) => String(r.step).indexOf(p) === 0);
+    const set = (id, on) => $(id).classList.toggle('done', !!on);
+    set('s1', data.groups.reset);
+    set('s2', data.groups.first);
+    set('s3', SWEEP.every((lv) => data.groups['sweep-' + lv]));
+    set('s4', has('4 '));
+    set('s5', has('5 '));
+    set('s6', has('6 '));
+  }
+
+  function toMarkdown() {
+    const esc = (v) => String(v).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+    const out = ['| ' + HEAD.join(' | ') + ' |', '|' + HEAD.map(() => '---').join('|') + '|'];
+    for (const r of data.rows) out.push('| ' + cells(r).map(esc).join(' | ') + ' |');
+    return out.join('\n');
+  }
+
+  function toCsv() {
+    const q = (v) => { const s = String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    return '﻿' + [HEAD].concat(data.rows.map(cells)).map((row) => row.map(q).join(',')).join('\r\n') + '\r\n';
+  }
+
+  function stamp() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+  }
+
+  function download(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* 아래 방법 */ }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  async function copyTable() {
+    if (!data.rows.length) { say('복사할 기록이 없어요.', 'warn'); return; }
+    const ok = await copyText(toMarkdown());
+    say(ok ? '표를 복사했어요. 채팅에 붙여 넣으면 돼요.' : '복사하지 못했어요. CSV 저장을 쓰세요.', ok ? 'info' : 'warn');
+  }
+
+  // ---------- 화면 갱신 ----------
+  function renderPrep() {
+    const boxes = Array.from(document.querySelectorAll('[data-prep]'));
+    const n = boxes.filter((b) => b.checked).length;
+    $('prepCount').textContent = `${n}/${boxes.length} 챙김`;
+  }
+
+  function renderStatus() {
+    const pill = $('connPill');
+    let text = '연결 안 됨';
+    let cls = 'pill';
+    if (S.mode === 'demo') { text = '데모 · 가상 보드'; cls = 'pill demo'; }
+    else if (S.mode === 'bridge' && S.boardLink) { text = '보드 연결됨'; cls = 'pill on'; }
+    else if (HAS_BRIDGE && !S.bridgeUp) { text = '페이지 서버 응답 없음'; cls = 'pill off'; }
+    pill.textContent = text;
+    pill.className = cls;
+    $('statusText').textContent = S.busy ? S.busyLabel
+      : !isConnected() ? '연결 안 됨'
+      : checksOk() ? '대기 중' : '대기 중 · 안전 확인을 마쳐 주세요';
+  }
+
+  function refresh() {
+    const conn = isConnected();
+    const ok = checksOk();
+    const pot = $('potCheck').checked;
+    document.querySelectorAll('[data-pump]').forEach((b) => {
+      b.disabled = !conn || S.busy || !ok || (b.hasAttribute('data-pot') && !pot);
+    });
+    document.querySelectorAll('[data-board]').forEach((b) => { b.disabled = !conn || S.busy; });
+    $('btnStop').disabled = !conn;
+    $('btnConnect').hidden = S.mode === 'bridge';
+    $('btnConnect').disabled = S.busy || !HAS_BRIDGE;
+    $('btnDemo').hidden = S.mode === 'demo';
+    $('btnDemo').disabled = S.busy;
+    $('fastWrap').hidden = S.mode === 'bridge';
+    $('btnDisconnect').hidden = !S.mode;
+    $('lockNote').hidden = ok;
+    $('boardDuty').textContent = S.duty === null ? '-' : String(S.duty);
+    renderStatus();
+  }
+
+  // ---------- 이벤트 ----------
+  function act(name, el) {
+    switch (name) {
+      case 'reset': return actReset();
+      case 'first': return actFirst();
+      case 'sweep': return actSweep(+el.dataset.level);
+      case 'soil': return actSoil('soil');
+      case 'base': return actSoil('base');
+      case 'soilSave': return saveSoil('soil');
+      case 'baseSave': return saveSoil('base');
+      case 'timer': return toggleTimer();
+      case 'dose': return actDose();
+      case 'doseSave': return saveDose();
+      case 'manPulse': return actManual();
+      case 'sensors': return op('센서 읽는 중', readSensors);
+      case 'raw': return actRaw();
+      case 'copyMd': return copyTable();
+      case 'csv':
+        if (!data.rows.length) { say('저장할 기록이 없어요.', 'warn'); return undefined; }
+        return download(`pump-test-${stamp()}.csv`, toCsv(), 'text/csv;charset=utf-8');
+      case 'clearRows': return clearRows();
+      case 'delRow': return deleteRow(el.dataset.id);
+      case 'saveLog': return download(`pump-log-${stamp()}.txt`, logText.join('\n') + '\n', 'text/plain;charset=utf-8');
+      case 'clearLog': $('log').textContent = ''; logText.length = 0; return undefined;
+      default: return undefined;
+    }
+  }
+
+  function onInput(e) {
+    const el = e.target;
+    if (el.matches && el.matches('[data-save]')) { data.inputs[el.id] = el.value; save(); }
+    if (el.id === 'doseGram') updateDosePer();
+    if (el.id === 'doseMs') updateDoseEta();
+  }
+
+  function init() {
+    document.querySelectorAll('[data-shapes]').forEach((g) => fillChips(g, SHAPES));
+    document.querySelectorAll('[data-soil]').forEach((g) => fillChips(g, SOIL));
+    const list = $('sweepList');
+    for (const level of SWEEP) {
+      const row = document.createElement('div');
+      row.className = 'sweep-row';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.act = 'sweep';
+      b.dataset.level = String(level);
+      b.setAttribute('data-pump', '');
+      b.textContent = `세기 ${level} · 2초`;
+      const chips = document.createElement('div');
+      chips.className = 'chips';
+      chips.dataset.group = 'sweep-' + level;
+      fillChips(chips, SHAPES);
+      row.append(b, chips);
+      list.appendChild(row);
+    }
+    document.querySelectorAll('[data-save]').forEach((el) => {
+      const v = data.inputs[el.id];
+      if (v !== undefined && v !== '') el.value = v;
+      if (el.tagName === 'SELECT' && el.selectedIndex < 0) el.selectedIndex = 0;
+    });
+    if (!data.prep || typeof data.prep !== 'object') data.prep = {};
+    document.querySelectorAll('[data-prep]').forEach((cb) => {
+      cb.checked = !!data.prep[cb.dataset.prep];
+      cb.addEventListener('change', () => { data.prep[cb.dataset.prep] = cb.checked; save(); renderPrep(); });
+    });
+    renderPrep();
+    document.querySelectorAll('nav.steps a').forEach((a) => a.addEventListener('click', () => {
+      const t = document.querySelector(a.getAttribute('href'));
+      if (t && t.tagName === 'DETAILS') t.open = true;
+    }));
+
+    document.addEventListener('click', (e) => {
+      const chip = e.target.closest('.chip');
+      if (chip && chip.closest('[data-group]')) { onChip(chip); return; }
+      const el = e.target.closest('[data-act]');
+      if (el && !el.disabled) act(el.dataset.act, el);
+    });
+    document.addEventListener('input', onInput);
+    document.addEventListener('change', onInput);
+    document.querySelectorAll('[data-check]').forEach((cb) => {
+      cb.addEventListener('change', () => { S.checks[cb.dataset.check] = cb.checked; refresh(); });
+    });
+    $('potCheck').addEventListener('change', refresh);
+    $('btnConnect').addEventListener('click', connectBoard);
+    $('btnDemo').addEventListener('click', startDemo);
+    $('btnDisconnect').addEventListener('click', disconnect);
+    $('btnStop').addEventListener('click', stopNow);
+    $('fastDemo').addEventListener('change', () => { if (S.mode === 'demo') S.scale = $('fastDemo').checked ? 0.1 : 1; });
+    $('rawCmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); actRaw(); } });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isConnected()) { e.preventDefault(); stopNow(); }
+    });
+    window.addEventListener('beforeunload', (e) => {
+      if (S.busy) { e.preventDefault(); e.returnValue = ''; }
+    });
+
+    renderChips();
+    renderHints();
+    renderRows();
+    renderRec();
+    updateDoseEta();
+    if (HAS_BRIDGE) bridge.loop(); else $('noBridge').hidden = false;
+    refresh();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

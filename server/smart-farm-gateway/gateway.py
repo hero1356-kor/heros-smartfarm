@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""Hero's SmartFarm 게이트웨이 (samsung 서버용).
+
+- 스마트팜 ESP32의 /api/data 를 1분마다 읽어 SQLite에 저장한다.
+- 물 부족, 온습도 수신 끊김, 보드 무응답을 Telegram으로 알린다 (상태가 바뀔 때만).
+- 기록을 보는 웹 페이지와 JSON(/api/latest, /api/history, /api/events)을 낸다.
+- 지금 키우는 식물(종류, 이름, 시작일, 메모)을 /api/plant 로 읽고 바꾼다.
+
+표준 라이브러리만 쓴다. 설정은 같은 폴더의 .env (없으면 기본값).
+실행: python3 -u gateway.py
+"""
+
+import json
+import logging
+import os
+import re
+import signal
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+KST = timezone(timedelta(hours=9))
+
+
+def load_env(path):
+    values = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+ENV = load_env(HERE / ".env")
+ENV.update({k: v for k, v in os.environ.items() if k.startswith(("FARM_", "TELEGRAM_", "LISTEN_"))})
+
+FARM_URL = ENV.get("FARM_URL", "http://smart-farm.local/api/data")
+POLL_SECONDS = int(ENV.get("FARM_POLL_SECONDS", "60"))
+OFFLINE_MINUTES = int(ENV.get("FARM_OFFLINE_MINUTES", "10"))
+DEBOUNCE = int(ENV.get("FARM_DEBOUNCE_SAMPLES", "2"))
+LISTEN_HOST = ENV.get("LISTEN_HOST", "127.0.0.1")
+LISTEN_PORT = int(ENV.get("LISTEN_PORT", "8795"))
+DB_PATH = HERE / ENV.get("FARM_DB", "state/farm.db")
+PLANT_PATH = HERE / ENV.get("FARM_PLANT", "state/plant.json")
+# 아이폰 카메라: 같은 서버의 camera-gateway가 받고 있는 사진을 가져와 보여 준다
+CAMERA_SNAPSHOT_URL = ENV.get("FARM_CAMERA_SNAPSHOT_URL", "http://127.0.0.1:8789/camera/phone/snapshot.jpg")
+CAMERA_STATUS_URL = ENV.get("FARM_CAMERA_STATUS_URL", "http://127.0.0.1:8789/camera/phone/status")
+CAMERA_MAX_BYTES = 6 * 1024 * 1024
+PLANT_PRESETS = {"balsam", "basil", "lettuce", "cherry_tomato", "custom"}
+DEFAULT_PLANT = {"preset": "balsam", "name": "봉선화", "started_on": None, "note": ""}
+TG_TOKEN = ENV.get("TELEGRAM_BOT_TOKEN", "")
+TG_CHAT = ENV.get("TELEGRAM_CHAT_ID", "")
+
+log = logging.getLogger("farm")
+stop_event = threading.Event()
+db_lock = threading.Lock()
+
+FIELDS = ["device_time", "uptime_s", "rssi", "light_raw", "water_raw", "water_low",
+          "soil_raw", "temp_c", "humidity_pct", "climate_ok", "pump_today_ml", "soil_pct"]
+
+
+def kst(ts):
+    return datetime.fromtimestamp(ts, KST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+# ---------- 저장 ----------
+def db_connect():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS readings (ts INTEGER PRIMARY KEY, device_time TEXT, uptime_s INTEGER,"
+        " rssi INTEGER, light_raw INTEGER, water_raw INTEGER, water_low INTEGER, soil_raw INTEGER,"
+        " temp_c REAL, humidity_pct REAL, climate_ok INTEGER, pump_today_ml REAL)"
+    )
+    conn.execute("CREATE TABLE IF NOT EXISTS events (ts INTEGER, kind TEXT, message TEXT)")
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(readings)")]
+    if "soil_pct" not in columns:   # 3단계에서 추가한 열 (예전 기록은 빈칸)
+        conn.execute("ALTER TABLE readings ADD COLUMN soil_pct INTEGER")
+    conn.commit()
+    return conn
+
+
+DB = None
+
+
+def store_reading(ts, data):
+    row = [ts]
+    for name in FIELDS:
+        value = data.get(name)
+        if isinstance(value, bool):
+            value = int(value)
+        row.append(value)
+    with db_lock:
+        DB.execute("INSERT OR REPLACE INTO readings VALUES (" + ",".join("?" * len(row)) + ")", row)
+        DB.commit()
+
+
+def store_event(ts, kind, message):
+    with db_lock:
+        DB.execute("INSERT INTO events VALUES (?, ?, ?)", (ts, kind, message))
+        DB.commit()
+
+
+# ---------- 알림 ----------
+def notify(kind, message, telegram=True):
+    ts = int(time.time())
+    log.info("알림 [%s] %s", kind, message)
+    store_event(ts, kind, message)
+    if not (telegram and TG_TOKEN and TG_CHAT):
+        return
+    body = urllib.parse.urlencode({"chat_id": TG_CHAT, "text": "[Hero's SmartFarm] " + message}).encode()
+    request = urllib.request.Request(
+        "https://api.telegram.org/bot" + TG_TOKEN + "/sendMessage", data=body, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            response.read()
+    except Exception as exc:  # 알림이 실패해도 기록은 계속한다
+        log.warning("Telegram 전송 실패: %s", exc.__class__.__name__)
+
+
+# ---------- 감시 ----------
+class Monitor(threading.Thread):
+    def __init__(self):
+        super().__init__(name="farm-monitor", daemon=True)
+        self.started = time.time()
+        self.last_ok = None
+        self.latest = None
+        self.last_error = ""
+        self.offline = False
+        self.states = {}
+        self.last_water_seen = None   # 보드가 마지막으로 급수(판단)한 시각
+
+    def run(self):
+        while not stop_event.is_set():
+            self.poll_once()
+            stop_event.wait(POLL_SECONDS)
+
+    def poll_once(self):
+        now = int(time.time())
+        try:
+            request = urllib.request.Request(FARM_URL, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=8) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("JSON 형식이 아니에요")
+        except Exception as exc:
+            self.last_error = "{}: {}".format(exc.__class__.__name__, exc)
+            reference = self.last_ok or self.started
+            if not self.offline and now - reference >= OFFLINE_MINUTES * 60:
+                self.offline = True
+                notify("offline", "보드가 {}분 넘게 응답하지 않아요. 전원과 Wi-Fi를 확인해 주세요.".format(OFFLINE_MINUTES))
+            return
+
+        self.last_ok = now
+        self.latest = data
+        self.last_error = ""
+        store_reading(now, data)
+        if self.offline:
+            self.offline = False
+            notify("online", "보드가 다시 응답해요.")
+        self.transition("water", bool(data.get("water_low")),
+                        "물통 물이 최저선 아래예요. 물을 채워 주세요.", "물통 물이 다시 충분해요.")
+        self.transition("climate", not data.get("climate_ok", False),
+                        "온습도 값을 받지 못하고 있어요. 온습도 보드를 확인해 주세요.", "온습도 값을 다시 받아요.")
+        auto = data.get("auto") if isinstance(data.get("auto"), dict) else {}
+        if auto:
+            self.transition("lock", bool(auto.get("locked")),
+                            "자동 급수가 멈췄어요: {}".format(auto.get("lock_reason") or "이유 없음"),
+                            "자동 급수 잠김이 풀렸어요.")
+            last_water = auto.get("last_water")
+            if self.last_water_seen is not None and last_water and last_water != self.last_water_seen:
+                dry_run = auto.get("mode") == "dry_run"
+                amount = "{}mL, 오늘 {}/{}mL ({}회)".format(auto.get("dose_ml"), auto.get("daily_ml"),
+                                                           auto.get("daily_cap_ml"), auto.get("waterings_today"))
+                if dry_run:
+                    # 시험 모드는 기록에만 남긴다 (Telegram 안 보냄)
+                    notify("water_dry_run", "급수 판단: 지금이면 물을 줬을 거예요 (시험 모드, 펌프 안 켬). " + amount, telegram=False)
+                else:
+                    notify("water", "물을 줬어요. " + amount)
+            self.last_water_seen = last_water or ""
+
+    def transition(self, key, bad, bad_message, ok_message):
+        """상태가 DEBOUNCE번 연속으로 바뀌었을 때만 알린다."""
+        state = self.states.setdefault(key, {"bad": False, "candidate": None, "count": 0})
+        if bad == state["bad"]:
+            state["candidate"], state["count"] = None, 0
+            return
+        if state["candidate"] != bad:
+            state["candidate"], state["count"] = bad, 1
+        else:
+            state["count"] += 1
+        if state["count"] >= DEBOUNCE:
+            state["bad"], state["candidate"], state["count"] = bad, None, 0
+            notify(key, bad_message if bad else ok_message)
+
+    def snapshot(self):
+        return {
+            "ok": self.last_ok is not None and not self.offline and self.last_error == "",
+            "last_ok": kst(self.last_ok) if self.last_ok else None,
+            "error": self.last_error,
+            "offline": self.offline,
+            "water_low": self.states.get("water", {}).get("bad", False),
+            "climate_missing": self.states.get("climate", {}).get("bad", False),
+            "data": self.latest,
+            "farm_url": FARM_URL,
+            "poll_seconds": POLL_SECONDS,
+        }
+
+
+MONITOR = None
+
+
+# ---------- 지금 키우는 식물 ----------
+plant_lock = threading.Lock()
+
+
+def load_plant():
+    try:
+        data = json.loads(PLANT_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {**DEFAULT_PLANT, **{k: data.get(k) for k in DEFAULT_PLANT if k in data}}
+    except (OSError, ValueError):
+        pass
+    return dict(DEFAULT_PLANT)
+
+
+def validate_plant(body):
+    """잘못된 값이면 ValueError(한국어 설명)."""
+    if not isinstance(body, dict):
+        raise ValueError("형식이 잘못됐어요")
+    preset = str(body.get("preset", "")).strip()
+    if preset not in PLANT_PRESETS:
+        raise ValueError("식물 종류를 골라 주세요")
+    name = str(body.get("name", "")).strip()
+    if not 1 <= len(name) <= 30:
+        raise ValueError("이름은 1~30자로 적어 주세요")
+    started = body.get("started_on")
+    if started in (None, ""):
+        started = None
+    else:
+        started = str(started).strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", started):
+            raise ValueError("시작일은 2026-11-29 형식이에요")
+        datetime.strptime(started, "%Y-%m-%d")
+    note = str(body.get("note", "")).strip()
+    if len(note) > 200:
+        raise ValueError("메모는 200자 안으로 적어 주세요")
+    return {"preset": preset, "name": name, "started_on": started, "note": note}
+
+
+def save_plant(plant):
+    with plant_lock:
+        PLANT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = PLANT_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(plant, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, PLANT_PATH)
+
+
+# ---------- 카메라 ----------
+def camera_status():
+    if not CAMERA_STATUS_URL:
+        return {"connected": False, "error": "카메라를 설정하지 않았어요"}
+    try:
+        with urllib.request.urlopen(CAMERA_STATUS_URL, timeout=4) as response:
+            data = json.loads(response.read(65536).decode("utf-8"))
+        age = data.get("frame_age_ms")
+        return {
+            "connected": bool(data.get("connected")),
+            "frame_age_ms": age if isinstance(age, (int, float)) else None,
+            "sender": data.get("sender") if isinstance(data.get("sender"), str) else None,
+        }
+    except Exception:
+        return {"connected": False, "error": "카메라 상태를 읽지 못했어요"}
+
+
+# ---------- 웹 ----------
+def history(hours):
+    hours = max(1, min(hours, 24 * 14))
+    since = int(time.time()) - hours * 3600
+    with db_lock:
+        rows = DB.execute(
+            "SELECT ts, light_raw, water_raw, water_low, temp_c, humidity_pct, soil_raw, soil_pct FROM readings"
+            " WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
+    step = max(1, len(rows) // 1500)   # 그래프용으로 1500점 안쪽으로 줄인다
+    keys = ["ts", "light", "water", "water_low", "temp", "humidity", "soil", "soil_pct"]
+    return [dict(zip(keys, row)) for row in rows[::step]]
+
+
+def events(limit):
+    with db_lock:
+        rows = DB.execute("SELECT ts, kind, message FROM events ORDER BY ts DESC LIMIT ?",
+                          (max(1, min(limit, 200)),)).fetchall()
+    return [{"time": kst(ts), "kind": kind, "message": message} for ts, kind, message in rows]
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "SmartFarmGateway/1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def send_json(self, payload, status=200):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        query = urllib.parse.parse_qs(url.query)
+        try:
+            if url.path in ("/", "/index.html"):
+                body = (HERE / "dashboard.html").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif url.path == "/api/latest":
+                self.send_json(MONITOR.snapshot())
+            elif url.path == "/api/history":
+                self.send_json(history(int(query.get("hours", ["24"])[0])))
+            elif url.path == "/api/events":
+                self.send_json(events(int(query.get("limit", ["20"])[0])))
+            elif url.path == "/api/plant":
+                self.send_json(load_plant())
+            elif url.path == "/api/camera.jpg":
+                self.send_camera()
+            elif url.path == "/api/camera/status":
+                self.send_json(camera_status())
+            else:
+                self.send_json({"error": "없는 주소예요"}, 404)
+        except ValueError:
+            self.send_json({"error": "숫자를 확인해 주세요"}, 400)
+
+    def send_camera(self):
+        if not CAMERA_SNAPSHOT_URL:
+            self.send_json({"error": "카메라를 설정하지 않았어요"}, 404)
+            return
+        try:
+            with urllib.request.urlopen(CAMERA_SNAPSHOT_URL, timeout=8) as response:
+                kind = response.headers.get("Content-Type", "")
+                body = response.read(CAMERA_MAX_BYTES + 1)
+            if not kind.startswith("image/") or len(body) > CAMERA_MAX_BYTES or not body:
+                raise ValueError("사진이 아니에요")
+        except Exception:
+            self.send_json({"error": "카메라 사진을 가져오지 못했어요"}, 503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if urllib.parse.urlparse(self.path).path != "/api/plant":
+            self.send_json({"error": "없는 주소예요"}, 404)
+            return
+        # JSON만 받는다. 다른 사이트의 폼이 몰래 보내는 요청을 막는다.
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            self.send_json({"error": "JSON으로 보내 주세요"}, 415)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if not 0 < length <= 4096:
+            self.send_json({"error": "내용이 없거나 너무 길어요"}, 400)
+            return
+        try:
+            plant = validate_plant(json.loads(self.rfile.read(length).decode("utf-8")))
+        except ValueError as exc:
+            message = str(exc) if re.search(r"[가-힣]", str(exc)) else "형식이 잘못됐어요"
+            self.send_json({"error": message}, 400)
+            return
+        before = load_plant()
+        save_plant(plant)
+        if (before["preset"], before["name"], before["started_on"]) != (plant["preset"], plant["name"], plant["started_on"]):
+            started = plant["started_on"] or "시작일 미정"
+            notify("plant", "키우는 식물을 바꿨어요: {} ({})".format(plant["name"], started))
+        self.send_json(plant)
+
+
+def main():
+    global DB, MONITOR
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    DB = db_connect()
+    MONITOR = Monitor()
+    MONITOR.start()
+    server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
+    server.daemon_threads = True
+
+    def shutdown(*_):
+        stop_event.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    log.info("시작: %s 를 %d초마다 읽음, 웹 http://%s:%d/ , Telegram %s",
+             FARM_URL, POLL_SECONDS, LISTEN_HOST, LISTEN_PORT, "켜짐" if TG_TOKEN and TG_CHAT else "꺼짐")
+    try:
+        server.serve_forever()
+    finally:
+        stop_event.set()
+        DB.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Hero's SmartFarm</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%23D97757'%3E%3Cpath id='r' d='M47.6 50 L45.8 10 Q50 3 54.2 10 L52.4 50 Z'/%3E%3Cuse href='%23r' transform='rotate(45 50 50)'/%3E%3Cuse href='%23r' transform='rotate(90 50 50)'/%3E%3Cuse href='%23r' transform='rotate(135 50 50)'/%3E%3Cuse href='%23r' transform='rotate(180 50 50)'/%3E%3Cuse href='%23r' transform='rotate(225 50 50)'/%3E%3Cuse href='%23r' transform='rotate(270 50 50)'/%3E%3Cuse href='%23r' transform='rotate(315 50 50)'/%3E%3C/g%3E%3C/svg%3E">
+<script>
+  // 기본은 어두운 화면. 밝게를 고른 적이 있으면 그걸 쓴다 (깜빡임을 막으려고 맨 앞에서 정한다)
+  document.documentElement.dataset.theme = localStorage.getItem('farm.theme') === 'light' ? 'light' : 'dark';
+</script>
+<style>
+  /* Claude 색: 테라코타 오렌지, 따뜻한 아이보리, 깊은 잉크색 */
+  :root {
+    --clay: #D97757;
+    --clay-deep: #C15F3C;
+    --sage: #788C5D;
+    --sky: #6A9BCC;
+    --amber: #C9963A;
+    --soil: #B5835A;
+    --ivory: #FAF9F5;
+    --ink: #141413;
+    --serif: "Tiempos Headline", "Copernicus", ui-serif, Georgia, "Nanum Myeongjo", "AppleMyungjo", serif;
+    --sans: "Styrene B", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1F1E1D;
+    --surface: #262624;
+    --raised: #2E2D2A;
+    --text: #FAF9F5;
+    --ink-2: #E8E6DC;
+    --muted: #B0AEA5;
+    --line: #3A3936;
+    --track: #3A3936;
+    --clay-soft: #3A2A23;
+    --warn-soft: #362C1A;
+    --warn: #E9B866;
+    --bad-soft: #3E241B;
+    --bad: #F09A7C;
+    --good: #A3B884;
+    --eyebrow: var(--clay);
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #F0EEE6;
+    --surface: #FAF9F5;
+    --raised: #F4F2EA;
+    --text: #141413;
+    --ink-2: #3D3D3A;
+    --muted: #73726C;
+    --line: #E3E0D6;
+    --track: #E8E6DC;
+    --clay-soft: #F5E1D7;
+    --warn-soft: #FBEFD9;
+    --warn: #8A5A12;
+    --bad-soft: #F8E0D8;
+    --bad: #A63D1E;
+    --good: #5E7346;
+    --eyebrow: var(--clay-deep);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 26px 22px 48px; }
+  [hidden] { display: none !important; }
+  button { font: inherit; }
+  :focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+
+  /* 머리 */
+  header.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .mark { width: 48px; height: 48px; flex: none; transition: transform 1.2s cubic-bezier(.2,.8,.2,1); }
+  .mark g { fill: var(--clay); }
+  .brand h1 { font-family: var(--serif); font-weight: 500; font-size: 30px; letter-spacing: -0.02em; line-height: 1.15; margin: 0; }
+  .brand h1 em { font-style: normal; color: var(--clay); }
+  .brand p { margin: 1px 0 0; color: var(--muted); font-size: 13px; }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .status { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 11px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sage); }
+  .dot.off { background: var(--bad); }
+  @media (prefers-reduced-motion: no-preference) {
+    .dot:not(.off) { animation: breathe 2.4s ease-in-out infinite; }
+    @keyframes breathe { 0%,100% { box-shadow: 0 0 0 0 rgba(120,140,93,.5); } 50% { box-shadow: 0 0 0 6px rgba(120,140,93,0); } }
+  }
+  @media (prefers-reduced-motion: reduce) { .mark { transition: none; } }
+  .icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; display: grid; place-items: center; }
+  .icon-btn:hover { border-color: var(--clay); }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  .banners { margin-top: 14px; }
+  .banner { padding: 11px 16px; border-radius: 14px; margin-bottom: 8px; font-weight: 500; display: flex; gap: 10px; align-items: center; }
+  .banner::before { content: "✻"; }
+  .banner.warn { background: var(--warn-soft); color: var(--warn); }
+  .banner.bad { background: var(--bad-soft); color: var(--bad); }
+
+  /* 식물 카드: 왼쪽 카메라, 오른쪽 식물 정보와 지금 상태 */
+  .hero { display: grid; grid-template-columns: minmax(240px, 330px) minmax(0, 1fr); gap: 28px; margin: 18px 0 26px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 26px; padding: 18px; }
+  @media (max-width: 720px) { .hero { grid-template-columns: 1fr; } .media { max-width: 360px; width: 100%; margin: 0 auto; } }
+  .media { position: relative; aspect-ratio: 3 / 4; border-radius: 20px; overflow: hidden; align-self: start;
+    background: radial-gradient(circle at 50% 62%, var(--clay-soft), var(--raised) 75%); }
+  .media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+  /* 필름 보정: 기존 온습도·카메라 모니터(8080)의 아이폰 보정과 같은 값. 따뜻한 색감, 대비 조금, 가장자리 어둡게 */
+  .media[data-cam="on"] { isolation: isolate; }
+  .media[data-cam="on"] img { -webkit-filter: sepia(.28) saturate(1.4) hue-rotate(-2deg) contrast(1.08) brightness(.96);
+    filter: sepia(.28) saturate(1.4) hue-rotate(-2deg) contrast(1.08) brightness(.96); }
+  .media[data-cam="on"]::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background: radial-gradient(ellipse 76% 72% at 50% 48%, rgba(0,0,0,0) 42%, rgba(0,0,0,.18) 74%, rgba(0,0,0,.46) 100%);
+    mix-blend-mode: multiply; }
+  .media .cam-badge { z-index: 2; }
+  .media .fallback { position: absolute; inset: 0; display: grid; place-items: center; }
+  .media .fallback svg { width: 78%; height: auto; }
+  .cam-badge { position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+    border-radius: 999px; font-size: 12px; color: var(--ivory); background: rgba(20, 20, 19, .62);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .cam-badge.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--clay); }
+
+  .info { padding: 6px 8px 6px 0; min-width: 0; }
+  .eyebrow { font-size: 12px; color: var(--eyebrow); letter-spacing: .03em; font-weight: 600; }
+  .info h2 { font-family: var(--serif); font-weight: 500; font-size: 32px; letter-spacing: -0.02em; margin: 2px 0 0; line-height: 1.2; }
+  .mini { display: inline-block; width: 1.2em; height: 1.2em; vertical-align: -0.2em; margin-right: 6px; }
+  .mini svg { width: 100%; height: 100%; display: block; }
+  .dday { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 12px; flex-wrap: wrap; }
+  .dday b { font-family: var(--serif); font-size: 42px; font-weight: 500; color: var(--clay); letter-spacing: -0.02em; line-height: 1.1; }
+  .dday span { color: var(--muted); font-size: 13px; }
+  .stages { display: grid; gap: 6px; margin-bottom: 18px; }
+  .stage { font-size: 12px; color: var(--muted); }
+  .stage i { display: block; height: 6px; border-radius: 3px; background: var(--track); margin-bottom: 4px; }
+  .stage.done i { background: var(--sage); }
+  .stage.now i { background: var(--clay); }
+  .stage.now { color: var(--text); font-weight: 600; }
+
+  .now-head { font-size: 12px; color: var(--muted); margin: 0 0 8px; letter-spacing: .03em; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .stat { background: var(--raised); border-radius: 16px; padding: 11px 14px 10px; border-left: 3px solid var(--accent); }
+  .stat .k { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+  .stat .v { font-family: var(--serif); font-size: 28px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .stat .u { font-family: var(--sans); font-size: 13px; color: var(--muted); margin-left: 3px; }
+  .stat .j { font-size: 12px; min-height: 1.4em; color: var(--muted); }
+  .stat .j.ok { color: var(--good); font-weight: 600; }
+  .stat .j.off { color: var(--bad); font-weight: 600; }
+  .auto { background: var(--raised); border-radius: 16px; padding: 12px 14px; margin: 0 0 14px; border-left: 3px solid var(--accent, var(--sage)); }
+  .auto-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .chip { font-size: 12px; font-weight: 600; padding: 1px 10px; border-radius: 999px; background: var(--accent, var(--sage)); color: #fff; }
+  .auto-reason { font-size: 15px; margin-top: 6px; }
+  .auto-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .care { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 3px; font-size: 14px; color: var(--ink-2); }
+  .care li::before { content: "✻  "; color: var(--clay); }
+
+  .btn { font-size: 13px; padding: 6px 16px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+  .btn:hover { border-color: var(--clay); }
+  .btn.primary { background: var(--clay); border-color: var(--clay); color: #fff; }
+  .plant-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 12px; margin-top: 12px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  .plant-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .plant-form input, .plant-form select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; min-height: 38px; }
+  .plant-form .wide, .plant-form .actions { grid-column: 1 / -1; }
+  .plant-form .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .form-msg { font-size: 13px; color: var(--bad); }
+
+  /* 흐름 (그래프) */
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
+  .section-head h2 { font-family: var(--serif); font-weight: 500; font-size: 22px; letter-spacing: -0.01em; margin: 0; }
+  .range { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; }
+  .range button { font-size: 13px; padding: 4px 14px; border-radius: 999px; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; }
+  .range button[aria-pressed="true"] { background: var(--clay); color: #fff; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 12px; }
+  @media (max-width: 520px) { .charts { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px 12px; }
+  .card h3 { font-size: 14px; font-weight: 600; margin: 0 0 4px; display: flex; justify-content: space-between; align-items: baseline; }
+  .card h3 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; background: var(--c); }
+  .card h3 span.r { color: var(--muted); font-weight: 400; font-size: 12px; }
+  svg.chart { width: 100%; height: 150px; display: block; }
+  svg.chart text { font-size: 11px; fill: var(--muted); font-family: var(--sans); }
+  .empty { color: var(--muted); font-size: 14px; padding: 46px 0; text-align: center; }
+
+  .events { margin-top: 26px; }
+  .events ol { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+  .events li { display: grid; grid-template-columns: 22px 110px 1fr; gap: 6px 10px; padding: 11px 18px; border-top: 1px solid var(--line); font-size: 14px; }
+  .events li:first-child { border-top: 0; }
+  .events li::before { content: "✻"; color: var(--clay); }
+  .events li.good::before { color: var(--sage); }
+  .events time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  @media (max-width: 560px) { .events li { grid-template-columns: 22px 1fr; } .events li span { grid-column: 2; } }
+
+  footer { margin-top: 30px; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+  footer svg { width: 16px; height: 16px; }
+  footer svg g { fill: var(--clay); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <svg class="mark" id="mark" viewBox="0 0 100 100" role="img" aria-label="Claude 마크">
+      <defs><path id="ray" d="M47.6 50 L45.9 9 Q50 2.5 54.1 9 L52.4 50 Z"/></defs>
+      <g>
+        <use href="#ray"/>
+        <use href="#ray" transform="rotate(30 50 50) translate(50 50) scale(.78) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(60 50 50) translate(50 50) scale(.92) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(90 50 50)"/>
+        <use href="#ray" transform="rotate(120 50 50) translate(50 50) scale(.82) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(150 50 50) translate(50 50) scale(.95) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(180 50 50) translate(50 50) scale(.88) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(210 50 50) translate(50 50) scale(.76) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(240 50 50) translate(50 50) scale(.97) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(270 50 50) translate(50 50) scale(.84) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(300 50 50) translate(50 50) scale(.93) translate(-50 -50)"/>
+        <use href="#ray" transform="rotate(330 50 50) translate(50 50) scale(.8) translate(-50 -50)"/>
+        <circle cx="50" cy="50" r="7"/>
+      </g>
+    </svg>
+    <div class="brand">
+      <h1>Hero's <em>SmartFarm</em></h1>
+      <p>Claude와 함께 키우는 작은 화분</p>
+    </div>
+    <div class="top-right">
+      <div class="status"><span class="dot" id="dot"></span><span id="sub">불러오는 중…</span></div>
+      <button type="button" class="icon-btn" id="btnTheme" aria-label="밝은 화면으로"></button>
+    </div>
+  </header>
+
+  <div class="banners" id="banner"></div>
+
+  <section class="hero" aria-label="지금 키우는 식물">
+    <div class="media" id="media">
+      <img id="camImg" alt="아이폰 카메라로 본 화분" title="누르면 크게 봐요" hidden>
+      <div class="fallback" id="fallback" aria-hidden="true"></div>
+      <span class="cam-badge" id="camBadge" hidden></span>
+    </div>
+
+    <div class="info">
+      <div class="eyebrow" id="pKind">지금 키우는 식물</div>
+      <h2><span class="mini" id="pMini" aria-hidden="true"></span><span id="pName">-</span></h2>
+      <div class="dday"><b id="pDay">D+?</b><span id="pStart"></span></div>
+      <div class="stages" id="pStages"></div>
+
+      <p class="now-head">지금 상태</p>
+      <div class="stats">
+        <div class="stat" style="--accent: var(--clay)"><div class="k">온도</div><div class="v" id="sTemp">-</div><div class="j" id="jTemp"></div></div>
+        <div class="stat" style="--accent: var(--sky)"><div class="k">습도</div><div class="v" id="sHum">-</div><div class="j" id="jHum"></div></div>
+        <div class="stat" style="--accent: var(--amber)"><div class="k">빛 <span>0~4095</span></div><div class="v" id="sLight">-</div><div class="j" id="jLight"></div></div>
+        <div class="stat" style="--accent: var(--sage)"><div class="k">물통 <span>0~4095</span></div><div class="v" id="sWater">-</div><div class="j" id="jWater"></div></div>
+      </div>
+      <div class="auto" id="autoBox" hidden>
+        <div class="auto-head"><span class="chip" id="aChip">-</span><span id="aMode"></span></div>
+        <div class="auto-reason" id="aReason"></div>
+        <div class="auto-meta" id="aMeta"></div>
+      </div>
+      <ul class="care" id="pCare"></ul>
+
+      <button type="button" class="btn" id="btnPlant">식물 바꾸기</button>
+      <form class="plant-form" id="plantForm" hidden>
+        <label>종류<select id="fPreset"></select></label>
+        <label>이름<input id="fName" maxlength="30" required></label>
+        <label>시작일 (씨앗 심은 날)<input id="fStart" type="date"></label>
+        <label class="wide">메모<input id="fNote" maxlength="200" placeholder="예: 다이소 화분, 창가 쪽"></label>
+        <div class="actions">
+          <button type="submit" class="btn primary">저장</button>
+          <button type="button" class="btn" id="btnCancel">취소</button>
+          <span class="form-msg" id="formMsg" role="status"></span>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <div class="section-head">
+    <h2>흐름</h2>
+    <div class="range" id="range" role="group" aria-label="기간">
+      <button type="button" data-h="6" aria-pressed="false">6시간</button>
+      <button type="button" data-h="24" aria-pressed="true">24시간</button>
+      <button type="button" data-h="168" aria-pressed="false">7일</button>
+    </div>
+  </div>
+  <div class="charts">
+    <div class="card" style="--c: var(--clay)"><h3><span><i class="sw"></i>온도</span><span class="r">°C</span></h3><div id="cTemp"></div></div>
+    <div class="card" style="--c: var(--sky)"><h3><span><i class="sw"></i>습도</span><span class="r">%</span></h3><div id="cHum"></div></div>
+    <div class="card" style="--c: var(--amber)"><h3><span><i class="sw"></i>빛</span><span class="r">조명이 켜지면 올라가요</span></h3><div id="cLight"></div></div>
+    <div class="card" style="--c: var(--sage)"><h3><span><i class="sw"></i>물통</span><span class="r">점선 아래면 물 부족</span></h3><div id="cWater"></div></div>
+    <div class="card" style="--c: var(--soil)"><h3><span><i class="sw"></i>토양 수분</span><span class="r">%, 점선 아래면 급수</span></h3><div id="cSoil"></div></div>
+  </div>
+
+  <section class="events">
+    <div class="section-head"><h2>알림</h2></div>
+    <ol id="events"></ol>
+  </section>
+
+  <footer>
+    <svg viewBox="0 0 100 100" aria-hidden="true"><g><use href="#ray"/><use href="#ray" transform="rotate(45 50 50)"/><use href="#ray" transform="rotate(90 50 50)"/><use href="#ray" transform="rotate(135 50 50)"/><use href="#ray" transform="rotate(180 50 50)"/><use href="#ray" transform="rotate(225 50 50)"/><use href="#ray" transform="rotate(270 50 50)"/><use href="#ray" transform="rotate(315 50 50)"/></g></svg>
+    <span id="foot">Claude가 만든 기록 페이지</span>
+  </footer>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const WATER_LOW = 900;
+  const BRIGHT = 1500;   // 이 값 이상이면 "밝다"로 센다
+  let hours = 24;
+  let turn = 0;
+  let plant = null;
+  let lastData = {};
+  let rows24 = [];
+
+  // 대략적인 기준값이다. 품종과 환경에 따라 다르다.
+  const PRESETS = {
+    balsam: { label: '봉선화', kind: 'flower', lightHours: [12, 12], lightText: '하루 12시간 (밤이 길어야 꽃이 펴요)', temp: [18, 28],
+      water: '흙 겉이 마르면 주기', stages: [['발아', 0], ['새싹', 7], ['성장', 21], ['꽃', 55]] },
+    basil: { label: '바질', kind: 'leaf', lightHours: [14, 16], lightText: '하루 14~16시간', temp: [20, 30],
+      water: '흙 겉이 마르면 넉넉히', stages: [['발아', 0], ['새싹', 7], ['성장', 18], ['수확', 35]] },
+    lettuce: { label: '상추', kind: 'leaf', lightHours: [12, 14], lightText: '하루 12~14시간', temp: [15, 22],
+      water: '흙이 늘 촉촉하게', stages: [['발아', 0], ['새싹', 5], ['성장', 15], ['수확', 30]] },
+    cherry_tomato: { label: '방울토마토', kind: 'fruit', lightHours: [14, 16], lightText: '하루 14~16시간', temp: [18, 28],
+      water: '흙 겉이 마르면 넉넉히', stages: [['발아', 0], ['새싹', 8], ['성장', 25], ['꽃', 45], ['열매', 70]] },
+    custom: { label: '직접 입력', kind: 'leaf', lightHours: null, lightText: null, temp: null, water: null,
+      stages: [['시작', 0], ['새싹', 7], ['성장', 21]] },
+  };
+
+  const fmt = (v, digits) => (v === null || v === undefined ? '-' : Number(v).toFixed(digits));
+  const has = (v) => v !== null && v !== undefined;
+  function hhmm(ts) {
+    const d = new Date(ts * 1000);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  function setValue(id, v, digits, unit) {
+    const el = $(id);
+    el.textContent = has(v) ? fmt(v, digits) : '-';
+    if (has(v) && unit) { const u = document.createElement('span'); u.className = 'u'; u.textContent = unit; el.appendChild(u); }
+  }
+  function judge(id, text, cls) { const el = $(id); el.textContent = text || ''; el.className = 'j' + (cls ? ' ' + cls : ''); }
+
+  // ---------- 화면 밝기 ----------
+  const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+  function paintThemeButton() {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    $('btnTheme').innerHTML = dark ? SUN : MOON;
+    $('btnTheme').setAttribute('aria-label', dark ? '밝은 화면으로' : '어두운 화면으로');
+    $('btnTheme').title = dark ? '밝은 화면으로' : '어두운 화면으로';
+  }
+  $('btnTheme').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('farm.theme', next);
+    paintThemeButton();
+    drawCharts(lastRowsForCharts);
+  });
+  paintThemeButton();
+
+  // ---------- 식물 ----------
+  function daysSince(dateStr) {
+    if (!dateStr) return null;
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.round((today - new Date(y, m - 1, d)) / 86400000);
+  }
+
+  // 화분은 Claude의 테라코타 색. 단계에 따라 싹, 잎, 꽃, 열매가 자란다.
+  function plantSvg(stage, kind) {
+    const leaf = (x, y, r, rot) =>
+      `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${(r * 0.52).toFixed(1)}" transform="rotate(${rot} ${x} ${y})" fill="var(--sage)"/>`;
+    const stem = (top) => `<path d="M60 84 C59 70 61 ${top + 12} 60 ${top}" stroke="var(--sage)" stroke-width="3" fill="none" stroke-linecap="round"/>`;
+    let art = '';
+    if (stage === null || stage === '발아' || stage === '시작') {
+      art = '<ellipse cx="60" cy="82" rx="4.5" ry="2.8" fill="#8A6A4A"/>' +
+        '<path d="M60 80 q3 -5 0 -9" stroke="var(--sage)" stroke-width="2.4" fill="none" stroke-linecap="round"/>';
+    } else if (stage === '새싹') {
+      art = stem(64) + leaf(52, 62, 9, -28) + leaf(68, 62, 9, 28);
+    } else {
+      const bushy = stage === '수확';
+      art = stem(bushy ? 44 : 40) +
+        leaf(48, 72, bushy ? 13 : 10, -32) + leaf(72, 68, bushy ? 13 : 10, 32) +
+        leaf(47, 56, bushy ? 12 : 9, -38) + leaf(73, 52, bushy ? 12 : 9, 38) +
+        leaf(60, 40, bushy ? 10 : 7, 0);
+      if (bushy) art += leaf(40, 62, 10, -60) + leaf(80, 60, 10, 60);
+      if (stage === '꽃' && kind !== 'fruit') {
+        for (const [x, y] of [[45, 44], [75, 40], [60, 30]]) {
+          art += `<g transform="translate(${x} ${y})">` +
+            [0, 72, 144, 216, 288].map((a) => `<ellipse cx="0" cy="-4" rx="3" ry="4.6" transform="rotate(${a})" fill="var(--clay)"/>`).join('') +
+            '<circle r="2.2" fill="var(--ivory)"/></g>';
+        }
+      }
+      if (stage === '꽃' && kind === 'fruit') {
+        for (const [x, y] of [[47, 48], [73, 44]]) art += `<circle cx="${x}" cy="${y}" r="3.2" fill="#E8C547"/>`;
+      }
+      if (stage === '열매') {
+        for (const [x, y] of [[44, 60], [50, 66], [76, 56], [70, 63]]) art += `<circle cx="${x}" cy="${y}" r="5" fill="#D9573C"/>`;
+      }
+    }
+    return `<svg viewBox="0 0 120 120">
+      <ellipse cx="60" cy="113" rx="30" ry="3.5" fill="#000" opacity=".12"/>
+      <path d="M36 86 L84 86 L78 112 L42 112 Z" fill="var(--clay)"/>
+      <ellipse cx="60" cy="85" rx="26" ry="4" fill="#6B4F3A"/>
+      ${art}
+      <rect x="31" y="82" width="58" height="8" rx="3" fill="var(--clay-deep)"/>
+    </svg>`;
+  }
+
+  function lightHoursToday() {
+    if (rows24.length < 10) return null;
+    return rows24.filter((r) => has(r.light) && r.light >= BRIGHT).length / rows24.length * 24;
+  }
+
+  function renderPlant() {
+    if (!plant) return;
+    const p = PRESETS[plant.preset] || PRESETS.custom;
+    const days = daysSince(plant.started_on);
+    let idx = -1;
+    if (days !== null && days >= 0) p.stages.forEach(([, from], i) => { if (days >= from) idx = i; });
+    const stageName = idx >= 0 ? p.stages[idx][0] : null;
+    const art = plantSvg(stageName, p.kind);
+    $('pMini').innerHTML = art;
+    $('fallback').innerHTML = art;
+    $('pKind').textContent = plant.preset === 'custom' ? '지금 키우는 식물' : `지금 키우는 식물 · ${p.label}`;
+    $('pName').textContent = plant.name;
+    if (days === null) {
+      $('pDay').textContent = 'D+?';
+      $('pStart').textContent = '시작일을 정하면 며칠째인지 보여 줘요';
+    } else if (days < 0) {
+      $('pDay').textContent = `D${days}`;
+      $('pStart').textContent = `${plant.started_on} 시작 예정`;
+    } else {
+      $('pDay').textContent = `D+${days}`;
+      $('pStart').textContent = `${plant.started_on} 시작 · ${stageName || ''}`;
+    }
+    const st = $('pStages');
+    st.style.gridTemplateColumns = `repeat(${p.stages.length}, 1fr)`;
+    st.textContent = '';
+    p.stages.forEach(([name, from], i) => {
+      const div = document.createElement('div');
+      div.className = 'stage' + (i < idx ? ' done' : i === idx ? ' now' : '');
+      div.innerHTML = '<i></i>';
+      div.append(i === 0 ? name : `${name} ${from}일~`);
+      st.appendChild(div);
+    });
+
+    // 지금 상태: 값과 이 식물 기준에 맞는지
+    const d = lastData;
+    setValue('sTemp', d.temp_c, 1, '°C');
+    setValue('sHum', d.humidity_pct, 0, '%');
+    setValue('sLight', d.light_raw, 0, '');
+    setValue('sWater', d.water_raw, 0, '');
+    if (has(d.temp_c) && p.temp) {
+      if (d.temp_c < p.temp[0]) judge('jTemp', `조금 추워요 (${p.temp[0]}~${p.temp[1]}°C)`, 'off');
+      else if (d.temp_c > p.temp[1]) judge('jTemp', `조금 더워요 (${p.temp[0]}~${p.temp[1]}°C)`, 'off');
+      else judge('jTemp', `알맞아요 (${p.temp[0]}~${p.temp[1]}°C)`, 'ok');
+    } else judge('jTemp', has(d.temp_c) ? '' : '온습도 보드 값 없음');
+    judge('jHum', has(d.humidity_pct) ? '' : '');
+    const lit = lightHoursToday();
+    if (has(lit) && p.lightHours) {
+      const [lo, hi] = p.lightHours;
+      const text = `24시간 중 밝았던 시간 ${lit.toFixed(1)}h · 목표 ${lo === hi ? lo : lo + '~' + hi}h`;
+      judge('jLight', text, lit + 1 < lo || lit - 1 > hi ? 'off' : 'ok');
+    } else judge('jLight', has(d.light_raw) ? (d.light_raw >= BRIGHT ? '밝아요' : '어두워요') : '');
+    if (has(d.water_raw)) judge('jWater', d.water_low ? '물이 부족해요' : '충분해요', d.water_low ? 'off' : 'ok');
+    else judge('jWater', '');
+
+    const care = $('pCare');
+    care.textContent = '';
+    const add = (text) => { const li = document.createElement('li'); li.textContent = text; care.appendChild(li); };
+    if (p.lightText) add(`빛: ${p.lightText}`);
+    if (p.water) add(`물: ${p.water}`);
+    if (d.soil_ok) add(`토양 수분: ${d.soil_pct}%${d.soil_simulated ? ' (시험용 가짜 값)' : ''}`);
+    else add(has(d.soil_raw) ? `토양 수분: 센서가 오면 보여요 (지금 값 ${d.soil_raw})` : '토양 수분: 센서가 오면 보여요');
+
+    // 자동 급수 판단 (보드가 1분마다 정한다)
+    const a = d.auto;
+    $('autoBox').hidden = !a;
+    if (a) {
+      const look = { water: ['급수', 'var(--sky)'], wait: ['기다림', 'var(--sage)'], stop: ['멈춤', 'var(--clay)'] }[a.decision] || ['-', 'var(--muted)'];
+      $('autoBox').style.setProperty('--accent', look[1]);
+      $('aChip').textContent = look[0];
+      $('aMode').textContent = a.mode === 'dry_run' ? '자동 급수 · 시험 모드 (펌프 안 켬)' : '자동 급수 · 켜짐';
+      $('aReason').textContent = (a.reason || '').replace(/^(급수|기다림|멈춤): /, '');
+      $('aMeta').textContent = `오늘 ${a.daily_ml}/${a.daily_cap_ml}mL · ${a.waterings_today}회 · 마지막 ${a.last_water ? a.last_water.slice(5, 16) : '없음'} · 건조 기준 ${a.dry_below_pct}%`;
+    }
+    if (plant.note) add(`메모: ${plant.note}`);
+  }
+
+  // ---------- 아이폰 카메라 (끊기면 식물 그림) ----------
+  let camBusy = false;
+  function showFallback(text) {
+    $('media').dataset.cam = 'off';
+    $('camImg').hidden = true;
+    $('fallback').hidden = false;
+    const b = $('camBadge');
+    b.className = 'cam-badge';
+    b.textContent = text;
+    b.hidden = !text;
+  }
+  async function refreshCamera() {
+    if (camBusy || document.visibilityState !== 'visible') return;
+    camBusy = true;
+    try {
+      const st = await getJson('/api/camera/status');
+      if (!st.connected) { showFallback('카메라 연결 안 됨'); return; }
+      const url = `/api/camera.jpg?t=${Date.now()}`;
+      await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => { $('camImg').src = url; resolve(); };
+        img.onerror = reject;
+        img.src = url;
+      });
+      $('camImg').hidden = false;
+      $('fallback').hidden = true;
+      $('media').dataset.cam = 'on';
+      const b = $('camBadge');
+      const now = new Date();
+      b.className = 'cam-badge live';
+      b.textContent = `아이폰 · ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      b.hidden = false;
+    } catch (err) {
+      showFallback('카메라 사진을 못 가져왔어요');
+    } finally {
+      camBusy = false;
+    }
+  }
+
+  // ---------- 그래프 ----------
+  function chart(el, rows, key, color, digits, line) {
+    const pts = rows.filter((r) => has(r[key]));
+    if (pts.length < 2) { el.innerHTML = '<div class="empty">아직 기록이 없어요</div>'; return; }
+    const W = 600, H = 150, L = 40, R = 6, T = 10, B = 22;
+    const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts;
+    let lo = Math.min(...pts.map((p) => p[key])), hi = Math.max(...pts.map((p) => p[key]));
+    if (line !== undefined) { lo = Math.min(lo, line); hi = Math.max(hi, line); }
+    const pad = (hi - lo) * 0.08 || 1;
+    lo -= pad; hi += pad;
+    const x = (t) => L + (W - L - R) * (t - t0) / Math.max(1, t1 - t0);
+    const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.ts).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(' ');
+    const area = `${path} L${x(t1).toFixed(1)} ${H - B} L${x(t0).toFixed(1)} ${H - B} Z`;
+    const gid = 'g' + key;
+    const last = pts[pts.length - 1];
+    const ref = line === undefined ? '' :
+      `<line x1="${L}" x2="${W - R}" y1="${y(line).toFixed(1)}" y2="${y(line).toFixed(1)}" stroke="var(--clay)" stroke-dasharray="3 5" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`;
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${key} 그래프">
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${color}" stop-opacity=".3"/><stop offset="100%" stop-color="${color}" stop-opacity="0"/>
+      </linearGradient></defs>
+      <line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>
+      ${ref}
+      <path d="${area}" fill="url(#${gid})"/>
+      <path d="${path}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+      <circle cx="${x(last.ts).toFixed(1)}" cy="${y(last[key]).toFixed(1)}" r="3.5" fill="${color}"/>
+      <text x="${L - 6}" y="${T + 10}" text-anchor="end">${fmt(hi - pad, digits)}</text>
+      <text x="${L - 6}" y="${H - B}" text-anchor="end">${fmt(lo + pad, digits)}</text>
+      <text x="${L}" y="${H - 5}">${hhmm(t0)}</text>
+      <text x="${W - R}" y="${H - 5}" text-anchor="end">${hhmm(t1)}</text>
+    </svg>`;
+  }
+  let lastRowsForCharts = [];
+  function drawCharts(rows) {
+    const css = getComputedStyle(document.documentElement);
+    const c = (name) => css.getPropertyValue(name).trim();
+    chart($('cTemp'), rows, 'temp', c('--clay'), 1);
+    chart($('cHum'), rows, 'humidity', c('--sky'), 0);
+    chart($('cLight'), rows, 'light', c('--amber'), 0);
+    chart($('cWater'), rows, 'water', c('--sage'), 0, WATER_LOW);
+    const dryLine = lastData.auto && has(lastData.auto.dry_below_pct) ? lastData.auto.dry_below_pct : undefined;
+    chart($('cSoil'), rows, 'soil_pct', c('--soil'), 0, dryLine);
+  }
+
+  async function getJson(path) {
+    const r = await fetch(path, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`${path} ${r.status}`);
+    return r.json();
+  }
+
+  function setBanners(list) {
+    const box = $('banner');
+    box.textContent = '';
+    for (const [cls, text] of list) {
+      const div = document.createElement('div');
+      div.className = 'banner ' + cls;
+      div.textContent = text;
+      box.appendChild(div);
+    }
+  }
+
+  async function refresh() {
+    try {
+      const [latest, rows, day, evs, pl] = await Promise.all([
+        getJson('/api/latest'), getJson(`/api/history?hours=${hours}`),
+        hours === 24 ? Promise.resolve(null) : getJson('/api/history?hours=24'),
+        getJson('/api/events?limit=15'), getJson('/api/plant'),
+      ]);
+      lastData = latest.data || {};
+      rows24 = day || rows;
+      plant = pl;
+      renderPlant();
+
+      const alive = latest.ok && !latest.offline;
+      $('dot').classList.toggle('off', !alive);
+      $('sub').textContent = latest.last_ok
+        ? `${alive ? '연결됨' : '응답 없음'} · ${latest.last_ok.slice(11, 16)} 수신`
+        : '보드 값을 아직 못 받았어요';
+
+      const msgs = [];
+      if (latest.offline) msgs.push(['bad', '보드가 응답하지 않아요. 전원과 Wi-Fi를 확인해 주세요.']);
+      else if (latest.error) msgs.push(['warn', `마지막 읽기 실패: ${latest.error}`]);
+      if (latest.water_low) msgs.push(['bad', '물통 물이 최저선 아래예요. 물을 채워 주세요.']);
+      if (latest.climate_missing) msgs.push(['warn', '온습도 값을 받지 못하고 있어요.']);
+      setBanners(msgs);
+
+      lastRowsForCharts = rows;
+      drawCharts(rows);
+
+      const list = $('events');
+      list.textContent = '';
+      if (!evs.length) {
+        const li = document.createElement('li');
+        li.className = 'good';
+        const s = document.createElement('span'); s.textContent = '아직 알림이 없어요. 조용한 하루예요.';
+        li.append(document.createElement('time'), s);
+        list.appendChild(li);
+      }
+      for (const e of evs) {
+        const li = document.createElement('li');
+        if (/다시|충분|바꿨/.test(e.message)) li.className = 'good';
+        const t = document.createElement('time'); t.textContent = e.time.slice(5, 16);
+        const s = document.createElement('span'); s.textContent = e.message;
+        li.append(t, s);
+        list.appendChild(li);
+      }
+      $('foot').textContent = `Claude가 만든 기록 페이지 · ${latest.poll_seconds}초마다 보드를 읽고, 1분마다 새로 고쳐요`;
+      turn += 30;
+      $('mark').style.transform = `rotate(${turn}deg)`;
+    } catch (err) {
+      $('dot').classList.add('off');
+      $('sub').textContent = '게이트웨이에 연결할 수 없어요';
+    }
+  }
+
+  // ---------- 식물 바꾸기 ----------
+  function openForm() {
+    const sel = $('fPreset');
+    if (!sel.options.length) for (const [key, p] of Object.entries(PRESETS)) sel.add(new Option(p.label, key));
+    sel.value = plant ? plant.preset : 'balsam';
+    $('fName').value = plant ? plant.name : '';
+    $('fStart').value = plant && plant.started_on ? plant.started_on : '';
+    $('fNote').value = plant ? plant.note || '' : '';
+    $('formMsg').textContent = '';
+    $('plantForm').hidden = false;
+    $('btnPlant').hidden = true;
+    sel.focus();
+  }
+  function closeForm() { $('plantForm').hidden = true; $('btnPlant').hidden = false; }
+
+  $('btnPlant').addEventListener('click', openForm);
+  $('btnCancel').addEventListener('click', closeForm);
+  $('fPreset').addEventListener('change', () => {
+    const labels = Object.values(PRESETS).map((p) => p.label);
+    const name = $('fName').value.trim();
+    if ((!name || labels.includes(name)) && $('fPreset').value !== 'custom') $('fName').value = PRESETS[$('fPreset').value].label;
+  });
+  $('plantForm').addEventListener('input', () => { $('formMsg').textContent = ''; });
+  $('plantForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = { preset: $('fPreset').value, name: $('fName').value.trim(), started_on: $('fStart').value || null, note: $('fNote').value.trim() };
+    if (!body.name) { $('formMsg').textContent = '이름을 적어 주세요'; $('fName').focus(); return; }
+    try {
+      const r = await fetch('/api/plant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) { $('formMsg').textContent = j.error || '저장하지 못했어요'; return; }
+      plant = j;
+      closeForm();
+      renderPlant();
+      refresh();
+    } catch (err) {
+      $('formMsg').textContent = '저장하지 못했어요: ' + err.message;
+    }
+  });
+
+  $('camImg').addEventListener('click', () => window.open('/api/camera.jpg?t=' + Date.now(), '_blank', 'noopener'));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshCamera(); });
+  $('range').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-h]');
+    if (!b) return;
+    hours = +b.dataset.h;
+    $('range').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+    refresh();
+  });
+
+  refresh();
+  refreshCamera();
+  setInterval(refresh, 60000);
+  setInterval(refreshCamera, 10000);
+})();
+</script>
+</body>
+</html>
