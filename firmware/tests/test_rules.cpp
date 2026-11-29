@@ -58,6 +58,30 @@ int main() {
   in = base; in.waterLow = true; in.locked = true;
   expect("잠김이 물 부족보다 먼저", decide(s, in), Decision::Stop, "locked");
 
+  // 물 부족 해제: 한 번 튄 값으로는 안 풀리고, 60초 이어져야 풀린다
+  {
+    WaterClear c = {false, 0};
+    bool low = false;
+    auto step = [&](const char *name, int value, uint32_t ms, bool want) {
+      low = nextWaterLow(low, c, value, ms, 900, 1000, 60000);
+      std::printf("%s %-34s -> %s\n", low == want ? "ok  " : "FAIL", name, low ? "low" : "ok");
+      if (low != want) failures++;
+    };
+    step("처음 마른 센서면 바로 부족", 30, 0, true);
+    step("한 번 튄 값으로는 안 풀림", 1880, 30000, true);
+    step("다시 낮으면 부족 유지", 31, 60000, true);
+    step("채운 직후에는 아직 부족", 1300, 90000, true);
+    step("30초 이어져도 아직 부족", 1300, 120000, true);
+    step("경계값(950)이 끼면 다시 셈", 950, 130000, true);
+    step("다시 세기 시작", 1300, 150000, true);
+    step("59.9초는 아직", 1300, 209900, true);
+    step("60초 이어지면 해제", 1300, 210000, false);
+    step("해제 뒤 950은 정상 유지", 950, 240000, false);
+    step("900 아래면 바로 부족", 850, 270000, true);
+    step("시계가 한 바퀴 돌기 직전", 1300, 0xFFFFF000u, true);
+    step("한 바퀴 돌아도 60초로 셈", 1300, 0xFFFFF000u + 60000u, false);
+  }
+
   std::printf("soilPercent 2800->%d 1300->%d 2050->%d 40->%d\n",
               soilPercent(s, 2800), soilPercent(s, 1300), soilPercent(s, 2050), soilPercent(s, 40));
   if (soilPercent(s, 2800) != 0 || soilPercent(s, 1300) != 100 || soilPercent(s, 2050) != 50 || soilPercent(s, 40) != -1) failures++;

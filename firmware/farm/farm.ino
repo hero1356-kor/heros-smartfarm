@@ -44,6 +44,7 @@
  */
 
 #include <WiFi.h>
+#include <driver/gpio.h>
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <HTTPClient.h>
@@ -82,9 +83,12 @@ const unsigned long DRAIN_GAP_MS        = 20000;  // 펄스 사이에 호스의 
 const unsigned long MONITOR_INTERVAL_MS = 1000;
 const int           PULSE_COUNT         = 10;     // t 명령의 반복 횟수
 const unsigned long LCD_INTERVAL_MS     = 2000;   // LCD 갱신 (밝기)
+const unsigned long LCD_SYNC_INTERVAL_MS = 10000; // LCD 4비트 동기 다시 맞추기
 const unsigned long WATER_INTERVAL_MS   = 30000;  // 물높이 읽기 (부식을 줄이려고 드물게)
-const int           WATER_LOW_BELOW     = 900;    // 이 값보다 낮으면 물 부족
-const int           WATER_OK_ABOVE      = 1000;   // 이 값보다 높아야 물 부족 해제
+// 물높이는 양을 재지 않고 센서가 물에 닿는지만 본다. 11/29 실측(풀다운 켬): 물 밖 0~45, 담그면 200~330
+const int           WATER_LOW_BELOW     = 100;    // 이 값보다 낮으면 센서가 물 밖: 물 보충
+const int           WATER_OK_ABOVE      = 150;    // 이 값보다 높아야 물 부족 해제
+const unsigned long WATER_CLEAR_MS      = 60000;  // 해제 기준을 이만큼 이어서 넘어야 해제
 
 int pumpDuty = 255;
 bool monitorOn = false;
@@ -94,6 +98,7 @@ unsigned long lastWaterRead = 0;
 int lastLight = 0;
 int lastWater = 0;
 bool waterLow = false;
+WaterClear waterClear = {false, 0};
 
 // ---------- 네트워크 설정 ----------
 const char *DEVICE_NAME  = "smart-farm";        // smart-farm.local
@@ -111,7 +116,7 @@ const int NO_RESPONSE_LIMIT     = 3;    // 연속 이 횟수만큼 반응이 없
 const unsigned long AUTO_PULSE_MS = 1000;  // 1회 펌프 작동 시간 (4단계 펌프 시험에서 정한다)
 
 // 마른 값, 젖은 값은 토양 센서가 오면 k d, k w로 다시 잰다. 1회 4mL, 하루 15mL는 시작값
-FarmSettings farm = {2800, 1300, 35, 4, 15, 30, 10};
+FarmSettings farm = {2490, 950, 35, 4, 15, 30, 10};   // 토양 보정 11/29 화분 실측: 물 주기 전 2490, 준 뒤 950
 Preferences prefs;
 uint32_t dayKey = 0;          // 오늘 날짜 YYYYMMDD (하루 누적을 넘길 때 쓴다)
 int dailyMl = 0;
@@ -192,17 +197,24 @@ void lcdCommand(uint8_t value) {
   if (value <= 0x03) delay(2);   // 지우기, 처음으로는 오래 걸린다
 }
 
+// 4비트 연결은 신호가 한 번 튀면 글자의 앞뒤 절반이 어긋나 계속 깨져 보인다.
+// 이 순서는 화면을 지우지 않고 어긋난 상태에서 되돌린다.
+void lcdSync() {
+  digitalWrite(PIN_LCD_RS, LOW);
+  lcdWrite4(0x03); delay(5);       // 데이터시트의 4비트 초기화 순서
+  lcdWrite4(0x03); delay(5);
+  lcdWrite4(0x03); delayMicroseconds(150);
+  lcdWrite4(0x02); delayMicroseconds(150);
+  lcdCommand(0x28);                // 4비트, 2줄, 5x8
+  lcdCommand(0x0C);                // 화면 켬, 커서 끔
+  lcdCommand(0x06);                // 글자를 쓰면 오른쪽으로
+}
+
 void lcdBegin() {
   const int pins[] = {PIN_LCD_RS, PIN_LCD_E, PIN_LCD_D4, PIN_LCD_D5, PIN_LCD_D6, PIN_LCD_D7};
   for (int p : pins) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
   delay(50);                       // LCD 전원이 안정될 때까지
-  lcdWrite4(0x03); delay(5);       // 데이터시트의 4비트 초기화 순서
-  lcdWrite4(0x03); delay(5);
-  lcdWrite4(0x03); delayMicroseconds(150);
-  lcdWrite4(0x02);
-  lcdCommand(0x28);                // 4비트, 2줄, 5x8
-  lcdCommand(0x0C);                // 화면 켬, 커서 끔
-  lcdCommand(0x06);                // 글자를 쓰면 오른쪽으로
+  lcdSync();
   lcdCommand(0x01);                // 지우기
 }
 
@@ -216,8 +228,8 @@ void lcdLine(int row, const char *text) {
 
 void updateWaterState(int water) {
   lastWater = water;
-  if (!waterLow && water < WATER_LOW_BELOW) waterLow = true;
-  else if (waterLow && water > WATER_OK_ABOVE) waterLow = false;
+  waterLow = nextWaterLow(waterLow, waterClear, water, millis(),
+                          WATER_LOW_BELOW, WATER_OK_ABOVE, WATER_CLEAR_MS);
 }
 
 // 윗줄: T온도 H습도 L밝기   아랫줄: S토양% 상태 시:분 (상태: OK, LOW 물 부족, ERR 잠김)
@@ -235,12 +247,18 @@ void lcdShowStatus() {
   if (lastVerdict.soilPct >= 0) snprintf(soil, sizeof(soil), "%3d%%", lastVerdict.soilPct);
   const char *state = locked ? "ERR" : (waterLow ? "LOW" : "OK");
   snprintf(row1, sizeof(row1), "S%s %-3s %5s", soil, state, clock);
+  static unsigned long lastSync = 0;
+  if (millis() - lastSync >= LCD_SYNC_INTERVAL_MS) {   // 깨졌어도 곧 돌아오게 한다
+    lastSync = millis();
+    lcdSync();
+  }
   lcdLine(0, row0);
   lcdLine(1, row1);
 }
 
 void testLcd() {
   Serial.println("LCD 시험");
+  lcdSync();
   lcdLine(0, "0123456789ABCDEF");
   lcdLine(1, "LCD OK  ESP32");
   delay(3000);
@@ -265,8 +283,11 @@ int readAveraged(int pin) {
 
 int readWater() {
   digitalWrite(PIN_WATER_POWER, HIGH);   // 부식을 줄이려고 읽을 때만 전원 공급
+  analogRead(PIN_WATER_SIG);             // 핀을 아날로그로 잡은 뒤에 풀다운을 켜야 유지된다
+  gpio_pulldown_en((gpio_num_t)PIN_WATER_SIG);   // 센서 선이 빠지면 값이 떠다니지 않고 0 근처가 되게
   delay(50);
   int value = readAveraged(PIN_WATER_SIG);
+  gpio_pulldown_dis((gpio_num_t)PIN_WATER_SIG);
   digitalWrite(PIN_WATER_POWER, LOW);
   return value;
 }

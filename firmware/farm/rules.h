@@ -32,6 +32,29 @@ struct FarmVerdict {
   int soilPct;          // 토양 수분 %, 센서 값이 이상하면 -1
 };
 
+// 물통 물 부족 판정. 부족은 한 번만 낮게 읽혀도 바로 알리고,
+// 해제는 해제 기준을 넘는 값이 clearMs 동안 이어져야 한다 (센서를 빼거나 만질 때 한 번 튀는 값에 풀리지 않게).
+struct WaterClear {
+  bool counting;     // 해제 기준을 넘는 값이 이어지는 중
+  uint32_t sinceMs;  // 이어지기 시작한 때
+};
+
+static inline bool nextWaterLow(bool low, WaterClear &c, int value, uint32_t nowMs,
+                                int lowBelow, int okAbove, uint32_t clearMs) {
+  if (value < lowBelow) low = true;
+  if (!low || value <= okAbove) {
+    c.counting = false;
+    return low;
+  }
+  if (!c.counting) {
+    c.counting = true;
+    c.sinceMs = nowMs;
+  }
+  if (nowMs - c.sinceMs < clearMs) return true;
+  c.counting = false;
+  return false;
+}
+
 // 센서 값이 보정 범위 근처인지. 범위를 크게 벗어나면 빠졌거나 끊긴 것으로 본다
 static inline bool soilValid(const FarmSettings &s, int raw) {
   int lo = (s.soilWetRaw < s.soilDryRaw ? s.soilWetRaw : s.soilDryRaw) - 400;

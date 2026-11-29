@@ -8,6 +8,7 @@ firmware/*/build/
 
 # 서버 기록
 server/smart-farm-gateway/state/
+server/smart-farm-gateway/timelapse/
 
 # 앱 설정, 기타
 .claude/

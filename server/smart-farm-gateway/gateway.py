@@ -5,6 +5,8 @@
 - 물 부족, 온습도 수신 끊김, 보드 무응답을 Telegram으로 알린다 (상태가 바뀔 때만).
 - 기록을 보는 웹 페이지와 JSON(/api/latest, /api/history, /api/events)을 낸다.
 - 지금 키우는 식물(종류, 이름, 시작일, 메모)을 /api/plant 로 읽고 바꾼다.
+- 조명 예약(몇 시부터 몇 시까지)에 맞춰 Tapo 플러그를 켜고 끈다 (light.py, /api/light).
+- 아이폰 카메라 원본을 15분마다 한 장 timelapse/ 에 저장한다 (timelapse.py, /api/timelapse).
 
 표준 라이브러리만 쓴다. 설정은 같은 폴더의 .env (없으면 기본값).
 실행: python3 -u gateway.py
@@ -16,6 +18,7 @@ import os
 import re
 import signal
 import sqlite3
+import sys
 import threading
 import time
 import urllib.error
@@ -26,6 +29,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from light import LightController, command_runner  # noqa: E402
+from timelapse import Saver, interval_minutes, is_jpeg  # noqa: E402
+from sprout import SproutWatch, check_runner, save_temp_jpeg  # noqa: E402
+
 KST = timezone(timedelta(hours=9))
 
 
@@ -48,6 +56,10 @@ FARM_URL = ENV.get("FARM_URL", "http://smart-farm.local/api/data")
 POLL_SECONDS = int(ENV.get("FARM_POLL_SECONDS", "60"))
 OFFLINE_MINUTES = int(ENV.get("FARM_OFFLINE_MINUTES", "10"))
 DEBOUNCE = int(ENV.get("FARM_DEBOUNCE_SAMPLES", "2"))
+# 마른 흙 알림 기준(%). 비우면 보드의 건조 기준을 따른다. 기준 + 여유 이상이 되어야 "다시 촉촉"
+SOIL_ALERT_PCT = ENV.get("FARM_SOIL_ALERT_PCT", "").strip()
+SOIL_ALERT_PCT = int(SOIL_ALERT_PCT) if SOIL_ALERT_PCT else None
+SOIL_ALERT_MARGIN = 5
 LISTEN_HOST = ENV.get("LISTEN_HOST", "127.0.0.1")
 LISTEN_PORT = int(ENV.get("LISTEN_PORT", "8795"))
 DB_PATH = HERE / ENV.get("FARM_DB", "state/farm.db")
@@ -56,6 +68,21 @@ PLANT_PATH = HERE / ENV.get("FARM_PLANT", "state/plant.json")
 CAMERA_SNAPSHOT_URL = ENV.get("FARM_CAMERA_SNAPSHOT_URL", "http://127.0.0.1:8789/camera/phone/snapshot.jpg")
 CAMERA_STATUS_URL = ENV.get("FARM_CAMERA_STATUS_URL", "http://127.0.0.1:8789/camera/phone/status")
 CAMERA_MAX_BYTES = 6 * 1024 * 1024
+TIMELAPSE_MINUTES = interval_minutes(ENV.get("FARM_TIMELAPSE_MINUTES", "15"))
+TIMELAPSE_DIR = HERE / ENV.get("FARM_TIMELAPSE_DIR", "timelapse")
+TIMELAPSE_STALE_MS = 8000
+TIMELAPSE_TICK_SECONDS = 20
+# 싹 감지: 몇 분마다 사진을 보고 새 초록 점이 이어지면 한 번 알린다. 0이면 끈다
+SPROUT_MINUTES = int(ENV.get("FARM_SPROUT_MINUTES", "5") or "0")
+# Pillow가 있는 파이썬 (예: 다른 프로젝트 venv의 bin/python). 비우면 게이트웨이와 같은 파이썬
+IMAGE_PYTHON = ENV.get("FARM_IMAGE_PYTHON") or sys.executable
+STATE_DIR = HERE / "state"
+# 조명: Tapo 플러그 주소가 있어야 실제로 켜고 끈다. 계정 정보는 tapo_plug.py만 읽는다
+LIGHT_PATH = HERE / ENV.get("FARM_LIGHT", "state/light.json")
+TAPO_HOST = ENV.get("FARM_TAPO_HOST", "")
+PLUG_PYTHON = ENV.get("FARM_PLUG_PYTHON") or sys.executable
+PLUG_SCRIPT = ENV.get("FARM_PLUG_SCRIPT") or str(HERE / "tapo_plug.py")
+LIGHT_TICK_SECONDS = int(ENV.get("FARM_LIGHT_TICK_SECONDS", "15"))
 PLANT_PRESETS = {"balsam", "basil", "lettuce", "cherry_tomato", "custom"}
 DEFAULT_PLANT = {"preset": "balsam", "name": "봉선화", "started_on": None, "note": ""}
 TG_TOKEN = ENV.get("TELEGRAM_BOT_TOKEN", "")
@@ -138,6 +165,7 @@ class Monitor(threading.Thread):
         self.last_error = ""
         self.offline = False
         self.states = {}
+        self.alerts_ready = False
         self.last_water_seen = None   # 보드가 마지막으로 급수(판단)한 시각
 
     def run(self):
@@ -165,6 +193,11 @@ class Monitor(threading.Thread):
         self.latest = data
         self.last_error = ""
         store_reading(now, data)
+        if not self.alerts_ready:
+            self.last_water_seen = adopt_alerts(self.states, data)
+            self.alerts_ready = True
+            self.offline = False
+            return
         if self.offline:
             self.offline = False
             notify("online", "보드가 다시 응답해요.")
@@ -173,6 +206,7 @@ class Monitor(threading.Thread):
         self.transition("climate", not data.get("climate_ok", False),
                         "온습도 값을 받지 못하고 있어요. 온습도 보드를 확인해 주세요.", "온습도 값을 다시 받아요.")
         auto = data.get("auto") if isinstance(data.get("auto"), dict) else {}
+        self.check_soil(data, auto)
         if auto:
             self.transition("lock", bool(auto.get("locked")),
                             "자동 급수가 멈췄어요: {}".format(auto.get("lock_reason") or "이유 없음"),
@@ -188,6 +222,25 @@ class Monitor(threading.Thread):
                 else:
                     notify("water", "물을 줬어요. " + amount)
             self.last_water_seen = last_water or ""
+
+    def check_soil(self, data, auto):
+        """펌프를 쓰지 않는 동안, 흙이 마르면 직접 물을 주라고 알린다.
+
+        센서가 빠졌거나 가짜 값이면 판단하지 않는다. 게이트웨이를 켠 때 이미 말라 있어도 알린다.
+        """
+        if auto.get("mode") != "dry_run":   # 펌프를 켠 보드(mode "on")는 직접 주므로 알리지 않는다
+            return
+        pct = data.get("soil_pct")
+        if not data.get("soil_ok") or data.get("soil_simulated") or not isinstance(pct, (int, float)):
+            return
+        below = SOIL_ALERT_PCT if SOIL_ALERT_PCT is not None else auto.get("dry_below_pct")
+        if not isinstance(below, (int, float)):
+            return
+        was_dry = self.states.get("soil", {}).get("bad", False)
+        dry = pct < below + (SOIL_ALERT_MARGIN if was_dry else 0)
+        self.transition("soil", dry,
+                        "흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
+                        "흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
 
     def transition(self, key, bad, bad_message, ok_message):
         """상태가 DEBOUNCE번 연속으로 바뀌었을 때만 알린다."""
@@ -218,6 +271,27 @@ class Monitor(threading.Thread):
 
 
 MONITOR = None
+LIGHT = None
+TIMELAPSE = None
+SPROUT = None
+
+
+def adopt_alerts(states, data):
+    """첫 수신은 이미 그렇게 있는 상태다. 알림은 그 다음 변화부터 보낸다."""
+    auto = data.get("auto") if isinstance(data.get("auto"), dict) else {}
+    states["water"] = {"bad": bool(data.get("water_low")), "candidate": None, "count": 0}
+    states["climate"] = {"bad": not bool(data.get("climate_ok", False)), "candidate": None, "count": 0}
+    states["lock"] = {"bad": bool(auto.get("locked")), "candidate": None, "count": 0}
+    return auto.get("last_water") or ""
+
+
+def light_loop():
+    while not stop_event.is_set():
+        try:
+            LIGHT.tick()
+        except Exception:
+            log.exception("조명 예약 처리 실패")
+        stop_event.wait(LIGHT_TICK_SECONDS)
 
 
 # ---------- 지금 키우는 식물 ----------
@@ -283,6 +357,79 @@ def camera_status():
         return {"connected": False, "error": "카메라 상태를 읽지 못했어요"}
 
 
+def fetch_timelapse_jpeg():
+    """지금 칸에 넣을 원본. 끊겼거나 오래되면 None."""
+    status = camera_status()
+    age = status.get("frame_age_ms")
+    if not status.get("connected") or not isinstance(age, (int, float)) or age > TIMELAPSE_STALE_MS:
+        TIMELAPSE.last_error = "카메라가 끊겨 이 시각은 건너뛰어요"
+        return None
+    if not CAMERA_SNAPSHOT_URL:
+        TIMELAPSE.last_error = "카메라를 설정하지 않았어요"
+        return None
+    try:
+        with urllib.request.urlopen(CAMERA_SNAPSHOT_URL, timeout=8) as response:
+            kind = response.headers.get("Content-Type", "")
+            body = response.read(CAMERA_MAX_BYTES + 1)
+        if not kind.startswith("image/") or not is_jpeg(body):
+            raise ValueError("사진이 아니에요")
+    except Exception:
+        TIMELAPSE.last_error = "카메라 사진을 가져오지 못했어요"
+        return None
+    return body
+
+
+def timelapse_loop():
+    announced = None
+    while not stop_event.is_set():
+        try:
+            slot = TIMELAPSE.slot_path().name
+            if TIMELAPSE.needs_save():
+                jpeg = fetch_timelapse_jpeg()
+                saved = TIMELAPSE.save(jpeg) if jpeg else None
+                if saved:
+                    log.info("타임랩스 저장 %s (%d바이트)", saved.name, saved.stat().st_size)
+                    announced = None
+                elif announced != slot:
+                    announced = slot
+                    log.info("타임랩스 건너뜀 %s: %s", slot, TIMELAPSE.last_error)
+        except Exception:
+            log.exception("타임랩스 저장 실패")
+        stop_event.wait(TIMELAPSE_TICK_SECONDS)
+
+
+def fetch_fresh_jpeg():
+    """지금 카메라 사진. 끊겼거나 오래됐거나 사진이 아니면 None."""
+    status = camera_status()
+    age = status.get("frame_age_ms")
+    if not status.get("connected") or not isinstance(age, (int, float)) or age > TIMELAPSE_STALE_MS:
+        return None
+    if not CAMERA_SNAPSHOT_URL:
+        return None
+    try:
+        with urllib.request.urlopen(CAMERA_SNAPSHOT_URL, timeout=8) as response:
+            kind = response.headers.get("Content-Type", "")
+            body = response.read(CAMERA_MAX_BYTES + 1)
+    except Exception:
+        return None
+    return body if kind.startswith("image/") and is_jpeg(body) else None
+
+
+def sprout_loop():
+    while not stop_event.is_set():
+        try:
+            if not SPROUT.detected():
+                jpeg = fetch_fresh_jpeg()
+                if jpeg:
+                    result = SPROUT.check(save_temp_jpeg(STATE_DIR, jpeg), load_plant()["started_on"])
+                    last = result.get("last") or {}
+                    if not last.get("ok"):
+                        log.info("싹 감지 실패: %s", last.get("error"))
+        except Exception:
+            log.exception("싹 감지 실패")
+        stop_event.wait(SPROUT_MINUTES * 60)
+
+
 # ---------- 웹 ----------
 def history(hours):
     hours = max(1, min(hours, 24 * 14))
@@ -342,6 +489,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_camera()
             elif url.path == "/api/camera/status":
                 self.send_json(camera_status())
+            elif url.path == "/api/light":
+                self.send_json(LIGHT.snapshot())
+            elif url.path == "/api/timelapse":
+                self.send_json(TIMELAPSE.status())
+            elif url.path == "/api/sprout":
+                self.send_json(dict(SPROUT.status(), enabled=SPROUT_MINUTES > 0, every_minutes=SPROUT_MINUTES))
             else:
                 self.send_json({"error": "없는 주소예요"}, 404)
         except ValueError:
@@ -368,7 +521,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if urllib.parse.urlparse(self.path).path != "/api/plant":
+        path = urllib.parse.urlparse(self.path).path
+        handlers = {
+            "/api/plant": self.post_plant,
+            "/api/light/schedule": lambda body: LIGHT.set_schedule(body),
+            "/api/light/switch": lambda body: LIGHT.switch(body.get("on") if isinstance(body, dict) else None),
+            "/api/sprout/reset": self.post_sprout_reset,
+        }
+        if path not in handlers:
             self.send_json({"error": "없는 주소예요"}, 404)
             return
         # JSON만 받는다. 다른 사이트의 폼이 몰래 보내는 요청을 막는다.
@@ -383,25 +543,45 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "내용이 없거나 너무 길어요"}, 400)
             return
         try:
-            plant = validate_plant(json.loads(self.rfile.read(length).decode("utf-8")))
+            result = handlers[path](json.loads(self.rfile.read(length).decode("utf-8")))
         except ValueError as exc:
             message = str(exc) if re.search(r"[가-힣]", str(exc)) else "형식이 잘못됐어요"
             self.send_json({"error": message}, 400)
             return
+        self.send_json(result)
+
+    def post_plant(self, body):
+        plant = validate_plant(body)
         before = load_plant()
         save_plant(plant)
         if (before["preset"], before["name"], before["started_on"]) != (plant["preset"], plant["name"], plant["started_on"]):
             started = plant["started_on"] or "시작일 미정"
             notify("plant", "키우는 식물을 바꿨어요: {} ({})".format(plant["name"], started))
-        self.send_json(plant)
+        if before["started_on"] != plant["started_on"]:
+            SPROUT.reset(plant["started_on"])   # 새로 심었으면 싹 감지도 처음부터
+        return plant
+
+    def post_sprout_reset(self, body):
+        if body != {"confirm": True}:
+            raise ValueError("{\"confirm\": true} 로 보내 주세요")
+        return SPROUT.reset(load_plant()["started_on"])
 
 
 def main():
-    global DB, MONITOR
+    global DB, MONITOR, LIGHT, TIMELAPSE, SPROUT
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     DB = db_connect()
     MONITOR = Monitor()
     MONITOR.start()
+    plug_env = {k: ENV[k] for k in ("FARM_TAPO_HOST", "FARM_TAPO_ENV", "FARM_TAPO_MODEL") if k in ENV}
+    LIGHT = LightController(LIGHT_PATH, command_runner(PLUG_PYTHON, PLUG_SCRIPT, plug_env), notify, configured=bool(TAPO_HOST))
+    threading.Thread(target=light_loop, name="farm-light", daemon=True).start()
+    TIMELAPSE = Saver(TIMELAPSE_DIR, TIMELAPSE_MINUTES)
+    threading.Thread(target=timelapse_loop, name="farm-timelapse", daemon=True).start()
+    sprout_env = {"FARM_SPROUT_ROI": ENV["FARM_SPROUT_ROI"]} if ENV.get("FARM_SPROUT_ROI") else {}
+    SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, str(HERE / "sprout_check.py"), sprout_env), notify)
+    if SPROUT_MINUTES > 0:
+        threading.Thread(target=sprout_loop, name="farm-sprout", daemon=True).start()
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     server.daemon_threads = True
 
@@ -411,8 +591,10 @@ def main():
 
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
-    log.info("시작: %s 를 %d초마다 읽음, 웹 http://%s:%d/ , Telegram %s",
-             FARM_URL, POLL_SECONDS, LISTEN_HOST, LISTEN_PORT, "켜짐" if TG_TOKEN and TG_CHAT else "꺼짐")
+    log.info("시작: %s 를 %d초마다 읽음, 웹 http://%s:%d/ , Telegram %s, 조명 플러그 %s, 타임랩스 %d분",
+             FARM_URL, POLL_SECONDS, LISTEN_HOST, LISTEN_PORT, "켜짐" if TG_TOKEN and TG_CHAT else "꺼짐",
+             "설정됨" if TAPO_HOST else "미설정", TIMELAPSE_MINUTES)
+    log.info("싹 감지: %s", "{}분마다".format(SPROUT_MINUTES) if SPROUT_MINUTES > 0 else "꺼짐")
     try:
         server.serve_forever()
     finally:
