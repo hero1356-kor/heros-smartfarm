@@ -604,6 +604,7 @@ void handleApiData() {
     j += ",\"time\":null";
   }
   j += ",\"uptime_s\":" + String(millis() / 1000);
+  j += ",\"fw\":\"" __DATE__ " " __TIME__ "\"";   // 빌드 시각: OTA 업로드가 반영됐는지 확인용
   j += ",\"rssi\":" + String(WiFi.RSSI());
   j += ",\"light_raw\":" + String(lastLight);
   j += ",\"water_raw\":" + String(lastWater);

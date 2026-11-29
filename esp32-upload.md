@@ -8,7 +8,7 @@
 - 4MB 플래시, DIO, 40MHz, PSRAM 없음
 - USB 시리얼은 CP2102, 포트 `/dev/cu.usbserial-0001`
 - 앱 시리얼 모니터는 115200
-- 지금 올라가 있는 코드는 [bringup_test](firmware/bringup_test/bringup_test.ino)의 Wi-Fi 판이다 (2026-11-29 10:34, 앱 약 1.14MB를 21조각으로, 모두 성공). 3단계 v2([firmware/farm](firmware/farm/farm.ino))는 아직 올리지 않았다. LCD 판(8조각)과 첫 판(2026-11-28, 8조각, 272초)도 같은 방법으로 올렸다.
+- 지금 올라가 있는 코드는 3단계 v2([firmware/farm](firmware/farm/farm.ino))다. 2026-11-29에 USB로 올린 뒤(21조각 모두 성공), 같은 날 Wi-Fi(OTA)로 한 번 더 올려 확인했다. 이전의 시험 스케치 [bringup_test](firmware/bringup_test/bringup_test.ino)와 그 Wi-Fi 판, LCD 판도 같은 USB 방법으로 올렸다.
 - 빌드는 이제 [firmware/build.sh](firmware/build.sh)(arduino-cli)로 한다. Wi-Fi 라이브러리까지 함께 컴파일된다.
 
 온습도 보드(ESP32-C3, `climate-monitor.local`)는 다른 장치다. `/dev/cu.usbmodem*` 를 열지 않는다. 그 포트를 열면 그 보드가 리셋된다.
@@ -54,15 +54,25 @@ Wi-Fi가 들어간 판은 `firmware/farm/secrets.h`가 있어야 컴파일된다
 
 ## Wi-Fi 업로드 (OTA)
 
-`secrets.h`에 `OTA_PASSWORD`를 적고 한 번 시리얼로 올리면, 그다음부터는 같은 Wi-Fi에서 올릴 수 있다. 불안정한 USB 경로를 거치지 않아 빠르다.
+한 번 USB로 올린 뒤부터는 같은 Wi-Fi에서 올린다. 불안정한 USB 경로를 거치지 않는다. 2026-11-29에 확인: 약 1.16MB가 인증까지 합쳐 53초, 업로드 뒤 보드가 다시 켜지고 플래시에 저장한 설정(건조 기준)이 그대로였다.
+
+처음 한 번만: `firmware/set_ota_password.sh`로 비밀번호를 만들어 `secrets.h`에 넣고 USB로 올린다.
+
+그다음부터:
 
 ```bash
-python3 ~/Library/Arduino15/packages/esp32/hardware/esp32/3.3.12/tools/espota.py -i smart-farm.local -p 3232 --auth=<OTA 비밀번호> -f firmware/build/farm/farm.ino.bin
+firmware/build.sh
 ```
 
-- 비밀번호는 명령에 직접 쓰지 말고 터미널에서 본인이 입력한다
-- 올리는 동안 펌프는 멈추고 LCD에 `Wi-Fi upload`가 나온다
-- 새 판에 실수로 Wi-Fi 설정을 빼면 다시 시리얼 업로드로 돌아가야 한다
+```bash
+firmware/ota_upload.sh
+```
+
+- `ota_upload.sh`는 비밀번호를 `secrets.h`에서 읽고 화면에 쓰지 않는다. 주소는 `smart-farm.local`이 기본이고, 안 되면 IP를 인자로 준다
+- 올라간 펌웨어는 `/api/data`의 `fw`(빌드 시각)로 확인한다
+- 올리는 동안 펌프는 멈추고 LCD에 `Wi-Fi upload`가 나온다. 펌프 선을 뽑을 필요가 없다
+- 새 판에서 Wi-Fi나 OTA 코드를 빼면 다시 USB 업로드로 돌아가야 한다
+- macOS 방화벽이 Python의 들어오는 연결을 묻는 창을 띄우면 허용한다
 
 `merged.bin` 은 올리지 않는다. `--erase-all` 도 하지 않는다.
 
