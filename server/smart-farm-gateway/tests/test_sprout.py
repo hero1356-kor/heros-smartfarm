@@ -82,6 +82,14 @@ class CheckTest(unittest.TestCase):
             bare.paste(pot_photo(), (dx, dy))
             self.assertEqual(sprout_check.analyse(bare, before, self.roi)["blobs"], [])
 
+    def test_small_shift_counts_as_camera_moved(self):
+        """화분이 사진 가로의 1% 넘게 움직이면 카메라를 옮긴 것으로 본다. 고정된 사진은 움직임이 없다."""
+        before = pot_photo()
+        self.assertFalse(sprout_check.analyse(pot_photo(), before, self.roi)["moved"])
+        shifted = Image.new("RGB", SIZE, (30, 30, 40))
+        shifted.paste(pot_photo(), (18, 0))
+        self.assertTrue(sprout_check.analyse(shifted, before, self.roi)["moved"])
+
     def test_tiny_speck_is_noise(self):
         result = sprout_check.analyse(pot_photo([(505, 1355, 2, LEAF)]), pot_photo(), self.roi)
         self.assertEqual(result["blobs"], [])
@@ -277,8 +285,10 @@ class WatchTest(unittest.TestCase):
         self.assertIn("중앙, 왼쪽 위", self.sent[0][1])
         self.assertIn("직접 확인", self.sent[0][1])
         self.assertTrue((self.dir / "sprout_found.jpg").is_file())
-        w.check(self.frame, "2026-11-29")                        # 알린 뒤에는 분석하지 않는다
-        self.assertEqual(len(self.calls), 4)
+        self.results.append(self.seen())
+        w.check(self.frame, "2026-11-29")                        # 알린 뒤에도 카메라 위치는 본다 (싹은 다시 세지 않는다)
+        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.sent), 1)
         again = self.watch()                                     # 다시 켜도 알린 상태를 기억한다
         self.assertTrue(again.detected())
 
@@ -315,6 +325,38 @@ class WatchTest(unittest.TestCase):
         self.assertFalse(w.detected())
         self.assertEqual(w.status()["started_on"], "2026-12-10")
         self.assertTrue(w.status()["has_baseline"])             # 새 기준 사진을 다시 잡았다
+
+    def test_camera_move_is_reported_after_the_sprout_alert(self):
+        notes = []
+        w = sprout.SproutWatch(self.dir, self.runner, lambda kind, msg: self.sent.append((kind, msg)),
+                               now=lambda: datetime(2026, 12, 5, 9, 0), camera="아이폰 카메라",
+                               camera_notify=notes.append)
+        self.results = [self.seen(), self.seen("중앙"), self.seen("중앙"), self.seen("중앙")]
+        for _ in range(4):
+            w.check(self.frame, "2026-11-29")
+        self.assertTrue(w.detected())
+        moved = {"ok": True, "bright": 70, "match": 0.71, "moved": True}
+        self.results = [dict(moved), dict(moved), dict(moved)]
+        w.check(self.frame, "2026-11-29")
+        self.assertEqual(notes, [])                               # 한 번 움직인 것은 알리지 않는다
+        w.check(self.frame, "2026-11-29")
+        w.check(self.frame, "2026-11-29")
+        self.assertEqual(len(notes), 1)                           # 두 번 연속이면 한 번만 알린다
+        self.assertIn("아이폰 카메라 위치가 바뀌었어요", notes[0])
+        self.assertEqual(len(self.sent), 1)                       # 싹 알림은 그대로 한 번
+        self.assertTrue(w.detected())                             # 확인 결과는 되돌리지 않는다
+
+    def test_re_aim_after_detection_takes_a_new_baseline(self):
+        w = self.watch()
+        self.results = [self.seen(), self.seen("중앙"), self.seen("중앙"), self.seen("중앙")]
+        for _ in range(4):
+            w.check(self.frame, "2026-11-29")
+        w.set_roi([0.47, 0.73, 0.24, 0.06], "manual")
+        self.results = [self.seen()]
+        w.check(self.frame, "2026-11-29")
+        self.assertIsNone(self.calls[-1])                         # 새로 맞춘 뒤 첫 밝은 사진이 기준 사진이 된다
+        self.assertTrue(w.status()["has_baseline"])
+        self.assertTrue(w.detected())
 
 
 class SameSpotTest(unittest.TestCase):

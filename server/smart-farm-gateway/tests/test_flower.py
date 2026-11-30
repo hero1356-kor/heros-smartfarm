@@ -158,7 +158,7 @@ class FlowerWatchTest(unittest.TestCase):
 
     def test_seen_before_window_is_remembered_and_alerted_later(self):
         w = self.watch()
-        self.results = [self.seen(), self.seen("중앙"), self.seen("중앙"), self.seen("중앙")]
+        self.results = [self.seen(), self.seen("중앙"), self.seen("중앙"), self.seen("중앙"), self.seen(), self.seen()]
         for _ in range(4):
             w.check(self.frame, "2026-11-29", may_alert=False)     # 예상일 2주 전이 아니면 알리지 않는다
         self.assertTrue(w.detected())
@@ -167,7 +167,7 @@ class FlowerWatchTest(unittest.TestCase):
         w.check(self.frame, "2026-11-29", may_alert=True)          # 기간이 되면 한 번 알린다
         self.assertEqual(self.sent, [("flower", "꽃이 핀 것 같아요 (사진 기준 중앙). 카메라로 직접 확인해 주세요.")])
         self.assertTrue(w.done())
-        w.check(self.frame, "2026-11-29", may_alert=True)          # 다시 보지도, 다시 알리지도 않는다
+        w.check(self.frame, "2026-11-29", may_alert=True)          # 알린 뒤에는 꽃을 다시 세거나 다시 알리지 않는다
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.results, [])
 
@@ -187,6 +187,7 @@ class FlowerWatchTest(unittest.TestCase):
             "zones": ["중앙"], "streak": 3, "last": None}), encoding="utf-8")
         w = self.watch()
         self.assertTrue(w.done())
+        self.results = [self.seen()]
         w.check(self.frame, "2026-11-29", may_alert=True)
         self.assertEqual(self.sent, [])
 
@@ -198,6 +199,7 @@ class FlowerWatchTest(unittest.TestCase):
         again = self.watch()                                        # 게이트웨이 재시작
         self.assertTrue(again.detected())
         self.assertFalse(again.done())
+        self.results.append(self.seen())
         again.check(self.frame, "2026-11-29", may_alert=True)
         self.assertEqual(len(self.sent), 1)
 

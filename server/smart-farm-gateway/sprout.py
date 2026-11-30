@@ -2,7 +2,7 @@
 
 - 몇 분마다 카메라 사진을 받아 sprout_check.py(Pillow 필요)로 화분 안쪽의 새 초록 점을 센다.
 - 시작일 뒤 처음 받은 밝은 사진을 기준 사진으로 둔다. 그 뒤로는 기준과 비교한다 (움직임 감지처럼).
-- 같은 자리의 새 초록 덩어리가 CONFIRM번 연속으로 보이면 "싹이 난 것 같아요"를 한 번 보내고, 그 뒤로는 검사를 멈춘다.
+- 같은 자리의 새 초록 덩어리가 CONFIRM번 연속으로 보이면 "싹이 난 것 같아요"를 한 번 보내고, 그 뒤로는 싹을 더 세지 않는다.
   손이나 물방울처럼 잠깐 보이는 것은 연속 조건에서 걸러진다.
 - 조명이 꺼져 어두운 사진은 건너뛴다 (연속 횟수는 그대로 둔다).
 - 시작일이 바뀌거나 /api/sprout/reset 을 부르면 처음부터 다시 본다.
@@ -10,6 +10,7 @@
 - 카메라가 옮겨지면(화분 밖 장면이 기준과 달라지면) 감지를 멈추고 영역을 다시 맞춘다.
   웹캠은 화분을 스스로 찾아 두 번 같은 자리면 그 영역을 쓴다. 못 찾거나 아이폰이면 조준 화면(/aim)에서 지정해 달라고 알린다.
   영역이 바뀌면 기준 사진을 새로 찍는다. 카메라가 원래 자리로 돌아오면 그대로 이어 간다.
+  싹을 알린 뒤에도 카메라가 옮겨졌는지는 계속 본다. 그때는 위치 알림만 보내고, 싹 확인 결과는 그대로 둔다.
 - 위쪽 웹캠은 어두워서 사진 여러 장을 합친 뒤 같은 방법으로 본다 (state/sprout_cam/). 한 장씩 보면 노이즈가 싹처럼 잡힌다.
 """
 
@@ -273,7 +274,7 @@ class SproutWatch:
         """기준과 다른 장면. 감지를 멈추고, 같은 자리가 두 번 보이면 영역을 다시 맞춘다."""
         self.state["streak"], self.state["track"] = 0, []
         self.state["moved"] = self.state.get("moved", 0) + 1
-        last["skipped"] = "카메라 위치가 달라져 확인을 멈춤"
+        last["skipped"] = "카메라 위치가 달라짐" if self.state.get("detected_at") else "카메라 위치가 달라져 확인을 멈춤"
         if self.state["moved"] < MOVED_CONFIRM:
             return
         manual = self.state.get("roi_source") == "manual"
@@ -295,6 +296,30 @@ class SproutWatch:
             self.state["needs_roi"] = True
             what = "위치가 바뀌었는데 화분을 스스로 맞추지 못했어요" if (self.locate and not manual) else "위치가 바뀌었어요"
             self._tell_camera("{} {}. 조준 화면(/aim)에서 화분을 지정해 주세요. 그동안 이 카메라의 확인은 멈춰요.".format(self.camera, what))
+
+    def _watch_after_detection(self, frame):
+        """싹을 알린 뒤에도 카메라가 옮겨졌는지만 본다. 싹은 더 세지 않고, 확인 결과도 되돌리지 않는다."""
+        baseline = self.baseline if self.state["has_baseline"] and self.baseline.is_file() else None
+        result = self.runner(frame, baseline)
+        last = {"time": self._stamp(), "ok": result.get("ok") is True}
+        if not last["ok"]:
+            last["error"] = str(result.get("error") or "알 수 없는 오류")[:200]
+        else:
+            last.update({k: result[k] for k in ("bright", "match", "moved") if k in result})
+            if not isinstance(result.get("bright"), (int, float)) or result["bright"] < BRIGHT_MIN:
+                last["skipped"] = "어두워서 건너뜀"
+            elif baseline is None:
+                # 영역을 새로 맞춘 뒤의 첫 밝은 사진을 기준으로 삼는다
+                self.directory.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(frame, self.baseline)
+                self.state.update(has_baseline=True, baseline_at=self._stamp(), moved=0, needs_roi=False,
+                                  candidate_roi=None)
+                last["skipped"] = "기준 사진으로 저장"
+            elif result.get("moved"):
+                self._camera_moved(frame, last)
+            else:
+                self.state.update(moved=0, needs_roi=False, candidate_roi=None)
+        self.state["last"] = last
 
     def detected(self):
         return bool(self.state.get("detected_at"))
@@ -320,7 +345,8 @@ class SproutWatch:
                 self.reset(started_on)
         with self.lock:
             if self.state["detected_at"]:
-                self._alert_if_allowed(may_alert)   # 확인은 끝났고, 알림만 남은 경우
+                self._watch_after_detection(frame)  # 확인은 끝났고, 카메라가 옮겨졌는지만 계속 본다
+                self._alert_if_allowed(may_alert)   # 알림이 남은 경우 (꽃은 예상일 전이면 아직 보내지 않는다)
                 self._save()
                 return self.status()
             baseline = self.baseline if self.state["has_baseline"] and self.baseline.is_file() else None

@@ -603,13 +603,13 @@ def pause(wake, watcher):
 def sprout_loop():
     while not stop_event.is_set():
         try:
-            if not SPROUT.detected():
-                jpeg = fetch_fresh_jpeg()
-                if jpeg:
-                    result = SPROUT.check(save_temp_jpeg(STATE_DIR, jpeg), load_plant()["started_on"])
-                    last = result.get("last") or {}
-                    if not last.get("ok"):
-                        log.info("싹 감지 실패: %s", last.get("error"))
+            # 싹을 알린 뒤에도 카메라가 옮겨졌는지 보려고 계속 받는다 (싹은 더 세지 않는다)
+            jpeg = fetch_fresh_jpeg()
+            if jpeg:
+                result = SPROUT.check(save_temp_jpeg(STATE_DIR, jpeg), load_plant()["started_on"])
+                last = result.get("last") or {}
+                if not last.get("ok"):
+                    log.info("싹 감지 실패: %s", last.get("error"))
         except Exception:
             log.exception("싹 감지 실패")
         pause(SPROUT_WAKE, SPROUT)
@@ -642,11 +642,11 @@ def webcam_check():
 def webcam_loop():
     while not stop_event.is_set():
         try:
-            if not WEBCAM.detected():
-                result = webcam_check()
-                last = (result or {}).get("last") or {}
-                if result and not last.get("ok"):
-                    log.info("웹캠 싹 감지 실패: %s", last.get("error"))
+            # 싹을 알린 뒤에도 카메라가 옮겨졌는지 보려고 계속 확인한다 (싹은 더 세지 않는다)
+            result = webcam_check()
+            last = (result or {}).get("last") or {}
+            if result and not last.get("ok"):
+                log.info("웹캠 싹 감지 실패: %s", last.get("error"))
         except Exception:
             log.exception("웹캠 싹 감지 실패")
         pause(WEBCAM_WAKE, WEBCAM)
@@ -1001,8 +1001,8 @@ def main():
     FLOWER = SproutWatch(STATE_DIR / "flower", check_runner(IMAGE_PYTHON, script, flower_env, extra_args=("--red",)),
                          notify, kind="flower", label="꽃이 핀 것 같아요", default_roi=phone_roi, camera="아이폰 카메라",
                          collect=candidate_collector("iphone", "flower"),
-                         # 싹 확인이 끝나기 전에는 싹 감지기가 위치 알림을 보내므로 겹치지 않게 조용히 있는다
-                         camera_notify=lambda message: camera_alert(message) if SPROUT.detected() else None)
+                         # 카메라 위치 알림은 싹 감지기가 맡는다 (같은 카메라를 두 감지기가 보니 같은 알림이 두 번 나가지 않게)
+                         camera_notify=None)
 
     phone_measure = locate_runner(IMAGE_PYTHON, script, phone_env)
     AIM = Aim(STATE_DIR / "aim", [

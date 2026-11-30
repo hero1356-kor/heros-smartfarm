@@ -78,12 +78,18 @@ class MovedTest(unittest.TestCase):
     def check(self, now):
         return sprout_check.analyse(now, top_view(), self.roi, "green")
 
-    def test_still_camera_and_small_changes_are_not_moved(self):
-        cases = {"그대로": top_view(), "화분만 살짝 밀림": top_view(376, 256), "카메라 조금 이동": top_view(camera=(20, 10)),
-                 "싹이 남": top_view(greens=[(0, 0, 12)])}
+    def test_still_camera_and_sprout_are_not_moved(self):
+        cases = {"그대로": top_view(), "싹이 남": top_view(greens=[(0, 0, 12)])}
         for name, now in cases.items():
             result = self.check(now)
             self.assertFalse(result["moved"], (name, result["match"], result["shift"]))
+
+    def test_small_pot_push_and_camera_nudge_are_moved(self):
+        """사진 가로의 1%를 넘게 움직이면 알린다 (예전에는 이런 작은 이동을 무시했다)."""
+        cases = {"화분만 살짝 밀림": top_view(376, 256), "카메라 조금 이동": top_view(camera=(20, 10))}
+        for name, now in cases.items():
+            result = self.check(now)
+            self.assertTrue(result["moved"], (name, result["match"], result["shift"]))
 
     def test_darker_light_is_not_moved(self):
         dim = top_view().point(lambda v: int(v * 0.7))
