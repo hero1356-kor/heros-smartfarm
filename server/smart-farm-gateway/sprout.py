@@ -7,6 +7,10 @@
 - 조명이 꺼져 어두운 사진은 건너뛴다 (연속 횟수는 그대로 둔다).
 - 시작일이 바뀌거나 /api/sprout/reset 을 부르면 처음부터 다시 본다.
 - 상태는 state/sprout.json, 기준 사진은 state/sprout_baseline.jpg, 알린 때의 사진은 state/sprout_found.jpg.
+- 카메라가 옮겨지면(화분 밖 장면이 기준과 달라지면) 감지를 멈추고 영역을 다시 맞춘다.
+  웹캠은 화분을 스스로 찾아 두 번 같은 자리면 그 영역을 쓴다. 못 찾거나 아이폰이면 조준 화면(/aim)에서 지정해 달라고 알린다.
+  영역이 바뀌면 기준 사진을 새로 찍는다. 카메라가 원래 자리로 돌아오면 그대로 이어 간다.
+- 위쪽 웹캠은 어두워서 사진 여러 장을 합친 뒤 같은 방법으로 본다 (state/sprout_cam/). 한 장씩 보면 노이즈가 싹처럼 잡힌다.
 """
 
 import json
@@ -14,11 +18,49 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
 CONFIRM = 3            # 연속 몇 번 보여야 알리는지
 BRIGHT_MIN = 40        # 화분 영역 평균 밝기가 이보다 낮으면 조명이 꺼진 것으로 보고 건너뛴다
+STACK_FRAMES = 8       # 웹캠: 합칠 사진 수
+STACK_MIN_FRAMES = 6   # 서로 다른 사진이 이만큼은 모여야 합친다 (적으면 노이즈가 남는다)
+STACK_PAUSE = 1.5      # 사진 사이 간격(초)
+MOVED_CONFIRM = 2      # 카메라가 옮겨졌다고 보는 연속 횟수 (손이 잠깐 가리는 것과 구분)
+MOVED_GIVE_UP = 4      # 자동으로 찾는 카메라도 이만큼 못 맞추면 직접 지정을 부탁한다
+SAME_ROI = 0.75        # 두 영역이 이만큼 겹치면 같은 자리
+
+
+def _env(extra_env):
+    """extra_env는 dict이거나, 부를 때마다 dict를 돌려주는 함수 (영역이 바뀌는 경우)."""
+    return dict(os.environ, **(extra_env() if callable(extra_env) else extra_env))
+
+
+def roi_text(roi):
+    return ",".join("{:.4f}".format(v) for v in roi)
+
+
+def validate_roi(value):
+    """조준 화면이 보낸 흙 타원 (가운데x, 가운데y, 가로반지름, 세로반지름, 사진 크기 대비 비율)."""
+    if not (isinstance(value, (list, tuple)) and len(value) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)):
+        raise ValueError("영역은 숫자 4개예요")
+    cx, cy, rx, ry = (float(v) for v in value)
+    if not (0 < cx < 1 and 0 < cy < 1):
+        raise ValueError("화분 가운데가 사진 안에 있어야 해요")
+    if not (0.05 <= rx <= 0.6 and 0.02 <= ry <= 0.6):
+        raise ValueError("영역이 너무 작거나 커요")
+    return [round(v, 4) for v in (cx, cy, rx, ry)]
+
+
+def overlap(a, b):
+    """두 타원이 겹치는 정도 (0~1). 타원을 감싼 네모로 잰다."""
+    ax0, ay0, ax1, ay1 = a[0] - a[2], a[1] - a[3], a[0] + a[2], a[1] + a[3]
+    bx0, by0, bx1, by1 = b[0] - b[2], b[1] - b[3], b[0] + b[2], b[1] + b[3]
+    inner = max(0.0, min(ax1, bx1) - max(ax0, bx0)) * max(0.0, min(ay1, by1) - max(ay0, by0))
+    union = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - inner
+    return inner / union if union > 0 else 0.0
 
 
 def check_runner(python, script, extra_env, timeout=60, extra_args=()):
@@ -26,8 +68,7 @@ def check_runner(python, script, extra_env, timeout=60, extra_args=()):
     def run(frame, baseline):
         args = [python, script, *extra_args, str(frame)] + ([str(baseline)] if baseline else [])
         try:
-            done = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
-                                  env=dict(os.environ, **extra_env))
+            done = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=_env(extra_env))
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "사진 분석 시간이 지났어요"}
         except OSError:
@@ -43,10 +84,47 @@ def check_runner(python, script, extra_env, timeout=60, extra_args=()):
     return run
 
 
+def collect_frames(fetch, directory, count=STACK_FRAMES, minimum=STACK_MIN_FRAMES, pause=STACK_PAUSE, wait=time.sleep):
+    """fetch()로 사진을 여러 번 받아 서로 다른 것만 저장한다. 모자라면 빈 목록 (카메라가 끊겼거나 멈춘 경우)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    seen, paths = set(), []
+    for index in range(count):
+        if index:
+            wait(pause)
+        body = fetch()
+        if not body or body in seen:
+            continue
+        seen.add(body)
+        path = directory / "frame{:02d}.jpg".format(len(paths) + 1)
+        path.write_bytes(body)
+        paths.append(path)
+    return paths if len(paths) >= minimum else []
+
+
+def stack_runner(python, script, extra_env, timeout=60):
+    """sprout_check.py --stack을 실행해 합친 사진을 만드는 함수."""
+    def stack(paths, out):
+        args = [python, script, "--stack", str(out)] + [str(p) for p in paths]
+        try:
+            done = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=_env(extra_env))
+            result = json.loads([line for line in done.stdout.splitlines() if line.strip()][-1])
+        except (subprocess.TimeoutExpired, OSError, IndexError, ValueError):
+            return {"ok": False, "error": "사진을 합치지 못했어요"}
+        return result if isinstance(result, dict) and isinstance(result.get("ok"), bool) else {"ok": False, "error": "사진을 합치지 못했어요"}
+    return stack
+
+
 class SproutWatch:
     """움직임 감지식 확인 한 종류(싹 또는 꽃). kind는 알림 종류, label은 알림 문장의 앞부분이다."""
 
-    def __init__(self, directory, runner, notify, now=None, kind="sprout", label="싹이 난 것 같아요"):
+    def __init__(self, directory, runner, notify, now=None, kind="sprout", label="싹이 난 것 같아요",
+                 default_roi=None, locate=None, camera=None, camera_notify=None):
+        """default_roi: 지정하거나 찾은 영역이 없을 때 쓰는 흙 타원. locate(frame): 화분을 스스로 찾는 함수(없으면 직접 지정만).
+        camera: 알림에 쓰는 카메라 이름. camera_notify(message): 카메라 위치 알림 (없으면 조용히 기록만)."""
+        self.default_roi = list(default_roi) if default_roi else None
+        self.locate = locate
+        self.camera = camera or "카메라"
+        self.camera_notify = camera_notify
         self.kind = kind
         self.label = label
         self.directory = directory
@@ -62,7 +140,8 @@ class SproutWatch:
     @staticmethod
     def _empty(started_on=None):
         return {"started_on": started_on, "has_baseline": False, "baseline_at": None, "detected_at": None,
-                "alerted": False, "zones": [], "streak": 0, "last": None}
+                "alerted": False, "zones": [], "streak": 0, "last": None,
+                "roi": None, "roi_source": None, "moved": 0, "needs_roi": False, "candidate_roi": None}
 
     def _load(self):
         try:
@@ -92,9 +171,72 @@ class SproutWatch:
                     path.unlink()
                 except FileNotFoundError:
                     pass
-            self.state = self._empty(started_on)
+            keep = {key: self.state.get(key) for key in ("roi", "roi_source")}   # 맞춰 둔 영역은 새로 심어도 그대로
+            self.state = dict(self._empty(started_on), **keep)
             self._save()
             return self.status()
+
+    def roi(self):
+        """지금 쓰는 흙 타원. 지정하거나 찾은 것이 없으면 기본값."""
+        return self.state.get("roi") or self.default_roi
+
+    def set_roi(self, roi, source="manual"):
+        """영역을 새로 정하고 기준 사진을 다시 찍게 한다. 이미 확인한 싹·꽃 기록은 남긴다."""
+        with self.lock:
+            self._adopt(validate_roi(roi), source)
+            self._save()
+            return self.status()
+
+    def _adopt(self, roi, source):
+        self.state.update(roi=roi, roi_source=source, has_baseline=False, baseline_at=None, streak=0,
+                          moved=0, needs_roi=False, candidate_roi=None)
+
+    def unsettled(self):
+        """영역이나 기준 사진을 맞추는 중 (이때는 자주 확인한다)."""
+        if self.state.get("detected_at"):
+            return False
+        return not self.state.get("has_baseline") or (self.state.get("moved", 0) > 0 and not self.state.get("needs_roi"))
+
+    def _find(self, frame):
+        if not self.locate:
+            return None
+        found = self.locate(frame)
+        if not found:
+            return None
+        try:
+            return {"roi": validate_roi(found.get("roi")), "clipped": found.get("clipped") or []}
+        except ValueError:
+            return None
+
+    def _tell_camera(self, message):
+        if self.camera_notify:
+            self.camera_notify(message)
+
+    def _camera_moved(self, frame, last):
+        """기준과 다른 장면. 감지를 멈추고, 같은 자리가 두 번 보이면 영역을 다시 맞춘다."""
+        self.state["streak"] = 0
+        self.state["moved"] = self.state.get("moved", 0) + 1
+        last["skipped"] = "카메라 위치가 달라져 확인을 멈춤"
+        if self.state["moved"] < MOVED_CONFIRM:
+            return
+        found = self._find(frame)
+        if found:
+            candidate = self.state.get("candidate_roi")
+            if candidate and overlap(candidate, found["roi"]) >= SAME_ROI:
+                self._adopt(found["roi"], "auto")
+                last["skipped"] = "옮긴 자리에서 화분을 다시 찾음"
+                cut = "화분 {}쪽이 사진 밖이에요. ".format("·".join(found["clipped"])) if found["clipped"] else ""
+                self._tell_camera("{} 위치가 바뀌어 화분을 다시 맞췄어요. {}조준 화면(/aim)에서 영역을 확인해 주세요. "
+                                  "이미 난 싹은 더 자라야 잡혀요.".format(self.camera, cut))
+                return
+            self.state["candidate_roi"] = found["roi"]
+        else:
+            self.state["candidate_roi"] = None
+        give_up = MOVED_GIVE_UP if self.locate else MOVED_CONFIRM
+        if self.state["moved"] >= give_up and not self.state.get("needs_roi"):
+            self.state["needs_roi"] = True
+            what = "위치가 바뀌었는데 화분을 스스로 맞추지 못했어요" if self.locate else "위치가 바뀌었어요"
+            self._tell_camera("{} {}. 조준 화면(/aim)에서 화분을 지정해 주세요. 그동안 이 카메라의 확인은 멈춰요.".format(self.camera, what))
 
     def detected(self):
         return bool(self.state.get("detected_at"))
@@ -129,15 +271,27 @@ class SproutWatch:
                 self._save()
                 return self.status()
             last.update({k: result.get(k) for k in ("bright", "hit_px", "new_px", "blobs")})
+            last.update({k: result[k] for k in ("match", "moved") if k in result})
             if not isinstance(result.get("bright"), (int, float)) or result["bright"] < BRIGHT_MIN:
                 last["skipped"] = "어두워서 건너뜀"
             elif baseline is None:
-                self.directory.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(frame, self.baseline)
-                self.state["has_baseline"] = True
-                self.state["baseline_at"] = self._stamp()
-                last["skipped"] = "기준 사진으로 저장"
+                found = None if self.state.get("roi_source") == "manual" else self._find(frame)
+                if found and self.roi() and overlap(found["roi"], self.roi()) < 0.85:
+                    # 지금 영역과 많이 다르면 영역부터 바꾸고, 기준 사진은 새 영역으로 만든 다음 사진을 쓴다
+                    self._adopt(found["roi"], "auto")
+                    last["skipped"] = "화분 영역을 맞춤"
+                else:
+                    if found:
+                        self.state.update(roi=found["roi"], roi_source="auto")
+                    self.directory.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(frame, self.baseline)
+                    self.state.update(has_baseline=True, baseline_at=self._stamp(), moved=0, needs_roi=False,
+                                      candidate_roi=None)
+                    last["skipped"] = "기준 사진으로 저장"
+            elif result.get("moved"):
+                self._camera_moved(frame, last)
             else:
+                self.state.update(moved=0, needs_roi=False, candidate_roi=None)
                 blobs = result.get("blobs") or []
                 self.state["streak"] = self.state["streak"] + 1 if blobs else 0
                 age = self._baseline_age_hours()

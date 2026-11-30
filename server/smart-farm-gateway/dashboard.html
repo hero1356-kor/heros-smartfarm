@@ -108,7 +108,7 @@
   .cam-badge, .cam-save { position: absolute; left: var(--s2); padding: 2px 8px; border-radius: 999px; max-width: calc(100% - 16px);
     font-size: var(--fs-xs); font-weight: 600; color: var(--ivory); background: rgba(20, 20, 19, .62);
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cam-badge { bottom: var(--s2); display: inline-flex; align-items: center; gap: 6px; }
+  .cam-badge { bottom: var(--s2); display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 58px); }
   .cam-save { top: var(--s2); }
   .cam-badge, .cam-save { cursor: pointer; }
   .cam-badge[data-open="true"], .cam-save[data-open="true"] { white-space: normal; overflow: visible; text-overflow: clip;
@@ -116,6 +116,20 @@
   /* 사진 아래 점: 연결되면 초록(머리의 "연결됨"과 같음), 끊기면 빨강 */
   .cam-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #E5484D; flex: none; }
   .cam-badge.live::before { background: var(--sage); }
+  .guide-btn { position: absolute; top: auto; right: 6px; bottom: 6px; z-index: 4; height: 22px; padding: 0 7px;
+    border-radius: 999px; border: 1px solid var(--line); background: rgba(20, 20, 19, .72);
+    color: var(--ivory); font: 600 var(--fs-xs)/1 var(--sans); cursor: pointer; }
+  .guide-btn[aria-pressed="true"] { background: var(--clay-fill); border-color: var(--clay-line); color: var(--clay-text); }
+  .guide-err { position: absolute; right: 6px; bottom: 32px; z-index: 4; width: max-content; max-width: calc(100% - 12px);
+    padding: 2px 6px; border-radius: 8px; background: rgba(20, 20, 19, .72); color: var(--clay-text);
+    font: 700 10px/1.3 var(--sans); text-align: right; white-space: pre-line; pointer-events: none; }
+  .pot-guide { position: absolute; z-index: 2; pointer-events: none; }
+  .pot-body, .pot-rim { position: absolute; border: 2px solid var(--clay-text); box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
+  .pot-body { left: 20%; width: 52%; top: 67%; bottom: 2%; border-radius: 6% 6% 46% 46%; }
+  .pot-rim { left: 16%; width: 60%; top: 62%; height: 8%; border-radius: 50%; }
+  .pot-mid { position: absolute; left: 46%; top: 60%; height: 12%; border-left: 1px dashed var(--clay-text); }
+  .pot-tag { position: absolute; left: 16%; width: 60%; top: 56%; text-align: center;
+    color: var(--clay-text); font: 700 12px/1 var(--sans); text-shadow: 0 1px 2px #000; }
 
   .info { min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
   .eyebrow { font-size: var(--fs-xs); font-weight: 600; color: var(--eyebrow); }
@@ -267,7 +281,12 @@
   .events time { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; padding-top: 2px; }
   @media (max-width: 560px) { .events li { grid-template-columns: 12px max-content 1fr; gap: 0 var(--s2); padding: 6px var(--s2); font-size: var(--fs-xs); align-items: baseline; } .events time { padding-top: 0; white-space: nowrap; } }
 
-  /* 식물 설정: 페이지 맨 아래 한 줄 */
+  /* 식물 설정 */
+  .webcam-live { margin-top: var(--s3); }
+  .webcam-live h2 { font: 700 var(--fs-md)/1.2 var(--sans); margin: 0 0 var(--s2); }
+  .webcam-live img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain;
+    background: #100F0E; border: 1px solid var(--line); border-radius: var(--r-group); }
+  .webcam-live p { margin: var(--s1) 0 0; color: var(--muted); font-size: var(--fs-xs); }
   .plant-setting { margin-top: var(--s2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s3); }
   .plant-setting h2 { font: 700 var(--fs-md)/1.2 var(--sans); margin: 0; flex: 1; }
   .plant-form { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s2);
@@ -309,9 +328,15 @@
     .info h2 { font-size: var(--fs-lg); }
     .dday { margin: var(--s1) 0 var(--s1); }
     .dday span { font-size: var(--fs-xs); }
-    .cam-save, .cam-badge { left: 6px; max-width: calc(100% - 12px); }
-    .cam-save { top: 6px; }
-    .cam-badge { bottom: 6px; }
+    .cam-save { left: 6px; top: 6px; max-width: calc(100% - 12px); }
+    .cam-badge { left: 6px; bottom: 6px; height: 20px; box-sizing: border-box; padding: 0 6px; max-width: calc(100% - 32px); }
+    .guide-btn { right: 4px; bottom: 6px; box-sizing: border-box; width: 20px; height: 20px; min-width: 0; min-height: 0;
+      margin: 0; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 19, .62);
+      display: block; overflow: hidden; font-size: 0; line-height: 0; color: transparent;
+      -webkit-appearance: none; appearance: none; }
+    .guide-btn::before { content: none; }
+    .guide-btn[aria-pressed="true"] { background: var(--clay); border: 0; color: transparent; }
+    .guide-err { right: 4px; bottom: 30px; font-size: 9px; }
     .stat { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: 4px var(--s2); }
     .stat .k { white-space: nowrap; font-size: var(--fs-xs); }
     .stat .k span, .stat .j { display: none; }
@@ -376,6 +401,14 @@
       <div class="fallback" id="fallback" aria-hidden="true"></div>
       <span class="cam-save" id="camSave" hidden></span>
       <span class="cam-badge" id="camBadge" hidden></span>
+      <div class="guide-err" id="guideErr" hidden></div>
+      <button type="button" class="guide-btn" id="guideBtn" aria-pressed="false" aria-label="화분 위치">위치</button>
+      <div class="pot-guide" id="potGuide" hidden>
+        <span class="pot-mid"></span>
+        <span class="pot-body"></span>
+        <span class="pot-rim"></span>
+        <span class="pot-tag">화분</span>
+      </div>
     </div>
 
     <div class="info">
@@ -472,6 +505,12 @@
         <span class="form-msg" id="formMsg" role="status"></span>
       </div>
     </form>
+  </section>
+
+  <section class="webcam-live" aria-label="위쪽 웹캠">
+    <h2>위쪽 웹캠</h2>
+    <img id="webcamLive" alt="위쪽 웹캠 실시간" src="/api/webcam.mjpg">
+    <p id="webcamNote" hidden>영상을 다시 연결하는 중</p>
   </section>
 
   <footer>
@@ -1009,6 +1048,7 @@
     b.className = 'cam-badge';
     b.textContent = text;
     b.hidden = !text;
+    alignGuideBtn();
   }
   async function refreshCamera() {
     if (camBusy || document.visibilityState !== 'visible') return;
@@ -1030,6 +1070,7 @@
       b.className = 'cam-badge live';
       b.textContent = `아이폰 · ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       b.hidden = false;
+      alignGuideBtn();
     } catch (err) {
       showFallback('카메라 사진을 못 가져왔어요');
     } finally {
@@ -1385,7 +1426,157 @@
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
   }
   $('camImg').addEventListener('click', () => window.open('/api/camera.jpg?t=' + Date.now(), '_blank', 'noopener'));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshCamera(); });
+  function placePotGuide() {
+    const img = $('camImg');
+    const box = $('potGuide');
+    const host = $('media');
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    if (!nw || !nh) return;
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    const scale = Math.max(w / nw, h / nh);
+    const dw = nw * scale;
+    const dh = nh * scale;
+    box.style.left = ((w - dw) / 2) + 'px';
+    box.style.top = ((h - dh) / 2) + 'px';
+    box.style.width = dw + 'px';
+    box.style.height = dh + 'px';
+  }
+  let guideOn = false;
+  try { guideOn = localStorage.getItem('farm.potGuide') === '1'; } catch (err) { /* 저장 공간이 없어도 버튼은 동작한다 */ }
+  // 위치 선이 맞춰 둔 07:00 화면. 화분 벽만 비교한다.
+  const SHIFT_REF = '/api/timelapse/file/20261130-070000.jpg';
+  const POT_BOX = { x: 280, y: 1450, w: 540, h: 300 };
+  const SHIFT_SCALE = 4;
+  const SHIFT_RAD = 12;
+  const shiftRef = new Image();
+  let refGray = null;
+  let shiftBusy = false;
+  shiftRef.onload = () => { if (guideOn) showShift(); };
+  shiftRef.src = SHIFT_REF;
+  function grayPatch(img, box, w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, box.x, box.y, box.w, box.h, 0, 0, w, h);
+    const src = ctx.getImageData(0, 0, w, h).data;
+    const data = new Uint8Array(w * h);
+    for (let i = 0, p = 0; i < data.length; i += 1, p += 4) {
+      data[i] = (src[p] * 3 + src[p + 1] * 6 + src[p + 2]) / 10;
+    }
+    return { data, w, h };
+  }
+  function scaledBox(img, margin) {
+    const sx = img.naturalWidth / 1080;
+    const sy = img.naturalHeight / 1920;
+    return {
+      x: POT_BOX.x * sx - margin,
+      y: POT_BOX.y * sy - margin,
+      w: POT_BOX.w * sx + margin * 2,
+      h: POT_BOX.h * sy + margin * 2,
+    };
+  }
+  function measureShift(img) {
+    const tw = Math.round(POT_BOX.w / SHIFT_SCALE);
+    const th = Math.round(POT_BOX.h / SHIFT_SCALE);
+    const margin = SHIFT_RAD * SHIFT_SCALE;
+    if (!refGray) refGray = grayPatch(shiftRef, scaledBox(shiftRef, 0), tw, th);
+    const cur = grayPatch(img, scaledBox(img, margin), tw + SHIFT_RAD * 2, th + SHIFT_RAD * 2);
+    const rad = SHIFT_RAD;
+    let best = null;
+    for (let dy = -rad; dy <= rad; dy += 1) {
+      for (let dx = -rad; dx <= rad; dx += 1) {
+        let acc = 0;
+        for (let y = 0; y < refGray.h; y += 1) {
+          const rb = y * refGray.w;
+          const cb = (y + rad + dy) * cur.w + (rad + dx);
+          for (let x = 0; x < refGray.w; x += 1) {
+            const diff = refGray.data[rb + x] - cur.data[cb + x];
+            acc += diff * diff;
+          }
+        }
+        if (!best || acc < best.acc) best = { acc, dx, dy };
+      }
+    }
+    return { dx: best.dx * SHIFT_SCALE, dy: best.dy * SHIFT_SCALE, edge: Math.abs(best.dx) === rad || Math.abs(best.dy) === rad };
+  }
+  function shiftLabel(dx, dy, edge) {
+    const x = Math.round(dx);
+    const y = Math.round(dy);
+    const h = x === 0 ? '좌우 0px' : `${x > 0 ? '오른쪽' : '왼쪽'} ${Math.abs(x)}px`;
+    const v = y === 0 ? '상하 0px' : `${y > 0 ? '아래' : '위'} ${Math.abs(y)}px`;
+    return edge ? `${h} / ${v}\n더 큼` : `${h} / ${v}`;
+  }
+  function showShift() {
+    const err = $('guideErr');
+    const img = $('camImg');
+    if (!guideOn) { err.hidden = true; return; }
+    err.hidden = false;
+    if (!img.naturalWidth) { err.textContent = '사진 불러오는 중'; return; }
+    if (shiftBusy) return;
+    if (!shiftRef.complete || !shiftRef.naturalWidth) { err.textContent = '기준 불러오는 중'; return; }
+    shiftBusy = true;
+    try {
+      const found = measureShift(img);
+      err.textContent = shiftLabel(found.dx, found.dy, found.edge);
+    } catch (err2) {
+      err.textContent = '오차를 못 재었어요';
+    } finally {
+      shiftBusy = false;
+    }
+  }
+  function alignGuideBtn() {
+    const btn = $('guideBtn');
+    const badge = $('camBadge');
+    if (!btn) return;
+    const phone = window.matchMedia('(max-width: 720px)').matches;
+    if (!phone || !badge || badge.hidden || !badge.offsetHeight) {
+      btn.style.width = '';
+      btn.style.height = '';
+      return;
+    }
+    const h = badge.offsetHeight;
+    btn.style.width = h + 'px';
+    btn.style.height = h + 'px';
+  }
+  function paintPotGuide() {
+    $('potGuide').hidden = !guideOn;
+    $('guideBtn').setAttribute('aria-pressed', guideOn ? 'true' : 'false');
+    $('guideBtn').textContent = '위치';
+    try { localStorage.setItem('farm.potGuide', guideOn ? '1' : '0'); } catch (err) { /* 같은 이유 */ }
+    if (guideOn) placePotGuide();
+    showShift();
+  }
+  $('guideBtn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    guideOn = !guideOn;
+    paintPotGuide();
+  });
+  $('camImg').addEventListener('load', () => { placePotGuide(); showShift(); });
+  window.addEventListener('resize', () => { placePotGuide(); alignGuideBtn(); });
+  paintPotGuide();
+  let webcamRetry = null;
+  function webcamSrc() {
+    $('webcamLive').src = '/api/webcam.mjpg?t=' + Date.now();
+  }
+  $('webcamLive').addEventListener('error', () => {
+    $('webcamNote').hidden = false;
+    if (webcamRetry) return;
+    webcamRetry = setTimeout(() => {
+      webcamRetry = null;
+      if (document.visibilityState === 'visible') webcamSrc();
+    }, 3000);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      refreshCamera();
+      webcamSrc();
+    } else {
+      $('webcamLive').removeAttribute('src');
+    }
+  });
   $('range').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-h]');
     if (!b) return;

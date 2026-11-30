@@ -16,7 +16,7 @@ import sprout  # noqa: E402
 import sprout_check  # noqa: E402
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageChops, ImageDraw
 except ImportError:
     Image = None
 
@@ -87,6 +87,20 @@ class CheckTest(unittest.TestCase):
         result = sprout_check.analyse(pot_photo([(150, 500, 30, LEAF)]), pot_photo(), self.roi)
         self.assertEqual(result["hit_px"], 0)
 
+    def test_edge_without_baseline_counterpart_is_not_new(self):
+        """화분이 사진 가장자리에 걸치고 조금 움직여도, 기준 사진에 없던 가장자리 띠는 싹이 아니다."""
+        roi = (0.468, 0.03, 0.278, 0.06)                       # 타원이 사진 위로 벗어난다
+        scene = Image.new("RGB", SIZE, (60, 45, 35))
+        draw = ImageDraw.Draw(scene)
+        for n in range(60):                                     # 위치를 맞출 무늬
+            x, y = 250 + (n * 97) % 560, 20 + (n * 53) % 260
+            draw.ellipse((x, y, x + 18, y + 12), fill=(200, 195, 190))
+        moved = Image.new("RGB", SIZE, (60, 45, 35))
+        moved.paste(scene, (0, 12))
+        ImageDraw.Draw(moved).rectangle((420, 0, 620, 11), fill=(40, 120, 40))   # 새로 보이게 된 가장자리 띠
+        result = sprout_check.analyse(moved, scene, roi)
+        self.assertEqual(result["blobs"], [], result)
+
     def test_dark_photo_is_dark(self):
         result = sprout_check.analyse(pot_photo(light=0.2), None, self.roi)
         self.assertLess(result["bright"], sprout.BRIGHT_MIN)
@@ -107,6 +121,106 @@ class CheckTest(unittest.TestCase):
                               capture_output=True, text=True, timeout=60,
                               env=dict(os.environ, FARM_SPROUT_ROI="1,2,3"))
         self.assertFalse(json.loads(done.stdout.strip().splitlines()[-1])["ok"])
+
+
+def noisy(image, sigma=9):
+    """웹캠처럼 점마다 흔들리는 어두운 사진."""
+    channels = [ImageChops.add(c.point(lambda v: int(v * 0.45)), Image.effect_noise(image.size, sigma), offset=-128)
+                for c in image.split()]
+    return Image.merge("RGB", channels)
+
+
+@unittest.skipIf(Image is None, "Pillow 없음")
+class StackTest(unittest.TestCase):
+    roi = sprout_check.DEFAULT_ROI
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def save(self, images, name):
+        paths = []
+        for index, image in enumerate(images):
+            path = self.dir / "{}{}.jpg".format(name, index)
+            image.save(path, quality=95)
+            paths.append(path)
+        return paths
+
+    def test_average_brightens_and_balances_dim_photos(self):
+        flat = [Image.new("RGB", SIZE, (30, 32, 28)) for _ in range(8)]
+        info = sprout_check.stack(self.save(flat, "f"), self.dir / "out.jpg", self.roi)
+        self.assertEqual((info["frames"], info["raw_bright"]), (8, 30))
+        r, g, b = Image.open(self.dir / "out.jpg").convert("RGB").getpixel((500, 1300))
+        for got in (r, g, b):                                  # 화분 영역 평균이 회색, 밝기 70쯤
+            self.assertLessEqual(abs(got - 70), 4, (r, g, b))
+
+    def test_lamp_off_photos_are_not_brightened(self):
+        dark = [Image.new("RGB", SIZE, (3, 3, 3)) for _ in range(6)]
+        info = sprout_check.stack(self.save(dark, "d"), self.dir / "out.jpg", self.roi)
+        self.assertEqual(info["gain"], 1.0)
+        self.assertLess(sum(Image.open(self.dir / "out.jpg").convert("RGB").getpixel((500, 1300))), 30)
+
+    def test_stacking_removes_noise_and_keeps_the_sprout(self):
+        bare, grown = pot_photo(), pot_photo([(505, 1356, 14, (70, 170, 60))])
+        sprout_check.stack(self.save([noisy(bare) for _ in range(8)], "a"), self.dir / "base.jpg", self.roi)
+        sprout_check.stack(self.save([noisy(bare) for _ in range(8)], "b"), self.dir / "same.jpg", self.roi)
+        sprout_check.stack(self.save([noisy(grown) for _ in range(8)], "c"), self.dir / "new.jpg", self.roi)
+        base = Image.open(self.dir / "base.jpg").convert("RGB")
+        same = sprout_check.analyse(Image.open(self.dir / "same.jpg").convert("RGB"), base, self.roi)
+        new = sprout_check.analyse(Image.open(self.dir / "new.jpg").convert("RGB"), base, self.roi)
+        self.assertEqual(same["blobs"], [])
+        self.assertTrue(new["blobs"], new)
+
+    def test_color_cast_change_is_not_a_sprout(self):
+        """자동 색 보정이 흔들려 초록빛이 돌아도 싹이 아니고, 그 속의 진짜 싹은 잡는다 (11/30 웹캠)."""
+        def cast(image):
+            r, g, b = image.split()
+            return Image.merge("RGB", (r, g.point(lambda v: int(v * 1.2)), b.point(lambda v: int(v * 0.85))))
+        bare, grown = pot_photo(), pot_photo([(505, 1356, 14, (70, 170, 60))])
+        sprout_check.stack(self.save([noisy(bare) for _ in range(8)], "a"), self.dir / "base.jpg", self.roi)
+        sprout_check.stack(self.save([cast(noisy(bare)) for _ in range(8)], "b"), self.dir / "tint.jpg", self.roi)
+        sprout_check.stack(self.save([cast(noisy(grown)) for _ in range(8)], "c"), self.dir / "new.jpg", self.roi)
+        base = Image.open(self.dir / "base.jpg").convert("RGB")
+        tint = sprout_check.analyse(Image.open(self.dir / "tint.jpg").convert("RGB"), base, self.roi)
+        new = sprout_check.analyse(Image.open(self.dir / "new.jpg").convert("RGB"), base, self.roi)
+        self.assertEqual(tint["blobs"], [])
+        self.assertTrue(new["blobs"], new)
+
+    def test_program_stack_flag_and_blob_setting(self):
+        frames = self.save([pot_photo() for _ in range(6)], "p")
+        stack = sprout.stack_runner(sys.executable, str(HERE.parent / "sprout_check.py"), {})
+        result = stack(frames, self.dir / "out.jpg")
+        self.assertTrue(result["ok"], result)
+        grown = self.dir / "grown.jpg"
+        pot_photo([(505, 1356, 14, (70, 170, 60))]).save(grown, quality=95)
+        script = str(HERE.parent / "sprout_check.py")
+        found = sprout.check_runner(sys.executable, script, {})(grown, self.dir / "out.jpg")
+        strict = sprout.check_runner(sys.executable, script, {"FARM_GREEN_BLOB_MIN": "5000"})(grown, self.dir / "out.jpg")
+        self.assertTrue(found["blobs"])
+        self.assertEqual(strict["blobs"], [])
+
+
+class CollectTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name) / "frames"
+        self.waits = []
+
+    def collect(self, bodies):
+        left = list(bodies)
+        return sprout.collect_frames(lambda: left.pop(0), self.dir, wait=self.waits.append)
+
+    def test_distinct_frames_are_saved(self):
+        paths = self.collect([b"a", b"b", None, b"c", b"d", b"e", b"f", b"g"])
+        self.assertEqual([p.read_bytes() for p in paths], [b"a", b"b", b"c", b"d", b"e", b"f", b"g"])
+        self.assertEqual(len(self.waits), 7)
+
+    def test_frozen_or_missing_camera_gives_nothing(self):
+        self.assertEqual(self.collect([b"same"] * 8), [])
+        self.assertEqual(self.collect([None] * 8), [])
+        self.assertEqual(self.collect([b"a", b"b", b"c", b"d", b"e", None, None, None]), [])
 
 
 class WatchTest(unittest.TestCase):

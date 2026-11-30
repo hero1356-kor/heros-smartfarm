@@ -63,7 +63,8 @@
     display: grid;
     place-items: center;
   }
-  .stage img { width: 100%; height: 100%; object-fit: contain; background: #100F0E; }
+  .stage.webcam { width: min(100%, calc((100dvh - 280px) * 4 / 3)); aspect-ratio: 4 / 3; }
+  .stage img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; background: #100F0E; }
   .empty { color: var(--muted); padding: 24px; text-align: center; }
   .controls { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
   .ctl { display: flex; }
@@ -89,8 +90,12 @@
     <a href="/">모니터링</a>
   </header>
   <p class="lead" id="lead">불러오는 중…</p>
+  <div class="days" id="cams">
+    <button type="button" id="camPhone" aria-pressed="true">아이폰</button>
+    <button type="button" id="camWebcam" aria-pressed="false">웹캠</button>
+  </div>
   <div class="days" id="days" hidden></div>
-  <div class="stage">
+  <div class="stage" id="stage">
     <img id="frame" alt="" hidden>
     <p class="empty" id="empty" hidden>아직 저장된 사진이 없어요. 15분마다 원본 한 장을 남깁니다.</p>
   </div>
@@ -120,8 +125,11 @@
   let index = 0;
   let timer = null;
   let playing = false;
+  let camera = 'phone';
+  let loadGen = 0;
 
-  const src = (name) => '/api/timelapse/file/' + encodeURIComponent(name);
+  const api = () => (camera === 'webcam' ? '/api/timelapse/webcam' : '/api/timelapse');
+  const src = (name) => api() + '/file/' + encodeURIComponent(name);
   const shown = () => frames[index] || null;
 
   function labelDay(key) {
@@ -197,10 +205,11 @@
     const item = frames[index];
     $('empty').hidden = true;
     frameEl.hidden = false;
-    frameEl.alt = item.at + ' 화분';
-    if (frameEl.getAttribute('data-name') !== item.name) {
-      frameEl.setAttribute('data-name', item.name);
-      frameEl.src = src(item.name);
+    frameEl.alt = item.at + (camera === 'webcam' ? ' 웹캠' : ' 화분');
+    const url = src(item.name);
+    if (frameEl.getAttribute('data-src') !== url) {
+      frameEl.setAttribute('data-src', url);
+      frameEl.src = url;
     }
     $('caption').textContent = `${item.at} · ${index + 1} / ${frames.length}`;
     scrub.max = String(Math.max(0, frames.length - 1));
@@ -238,11 +247,30 @@
     }, 250);
   }
 
+  function setCamera(next) {
+    if (camera === next) return;
+    stop();
+    camera = next;
+    day = undefined;
+    frames = [];
+    frameEl.hidden = true;
+    frameEl.removeAttribute('src');
+    frameEl.removeAttribute('data-src');
+    $('stage').classList.toggle('webcam', camera === 'webcam');
+    $('camPhone').setAttribute('aria-pressed', String(camera === 'phone'));
+    $('camWebcam').setAttribute('aria-pressed', String(camera === 'webcam'));
+    load().catch(() => { $('lead').textContent = '목록을 가져오지 못했어요'; });
+  }
+
   async function load() {
-    const data = await (await fetch('/api/timelapse/frames', { cache: 'no-store' })).json();
+    const gen = ++loadGen;
+    const which = camera;
+    const data = await (await fetch(api() + '/frames', { cache: 'no-store' })).json();
+    if (gen !== loadGen || which !== camera) return;
     all = data.frames || [];
     days = data.days || [];
     interval = data.interval_minutes || 15;
+    const who = camera === 'webcam' ? '웹캠' : '아이폰';
     const current = shown();
     const pick = (day === null || (day && days.includes(day)))
       ? day
@@ -253,11 +281,13 @@
       if (back >= 0) show(back, false);
     }
     $('lead').textContent = all.length
-      ? `${interval}분마다 원본 ${all.length}장 · 이 화면 ${frames.length}장`
-      : '아직 저장된 사진이 없어요';
-    $('empty').textContent = `아직 저장된 사진이 없어요. ${interval}분마다 원본 한 장을 남깁니다.`;
+      ? `${who} · ${interval}분마다 원본 ${all.length}장 · 이 화면 ${frames.length}장`
+      : `${who} 사진이 아직 없어요`;
+    $('empty').textContent = `아직 저장된 ${who} 사진이 없어요. ${interval}분마다 원본 한 장을 남깁니다.`;
   }
 
+  $('camPhone').addEventListener('click', () => setCamera('phone'));
+  $('camWebcam').addEventListener('click', () => setCamera('webcam'));
   $('prev').addEventListener('click', () => { stop(); show(index - 1); });
   $('next').addEventListener('click', () => { stop(); show(index + 1); });
   $('play').addEventListener('click', () => { if (playing) stop(); else play(); });

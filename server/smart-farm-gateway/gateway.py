@@ -7,6 +7,7 @@
 - 지금 키우는 식물(종류, 이름, 시작일, 메모)을 /api/plant 로 읽고 바꾼다.
 - 조명 예약(몇 시부터 몇 시까지)에 맞춰 Tapo 플러그를 켜고 끈다 (light.py, /api/light).
 - 아이폰 카메라 원본을 15분마다 한 장 timelapse/ 에 저장한다 (timelapse.py, /api/timelapse, 보기 /timelapse).
+- 위쪽 웹캠 원본도 같은 간격으로 timelapse-webcam/ 에 저장한다 (/api/timelapse/webcam, 보기 화면에서 웹캠).
 
 표준 라이브러리만 쓴다. 설정은 같은 폴더의 .env (없으면 기본값).
 실행: python3 -u gateway.py
@@ -32,7 +33,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from light import LightController, command_runner  # noqa: E402
 from timelapse import Saver, interval_minutes, is_jpeg  # noqa: E402
-from sprout import SproutWatch, check_runner, observed_stage, save_temp_jpeg  # noqa: E402
+from sprout import (SproutWatch, check_runner, collect_frames, observed_stage, roi_text, save_temp_jpeg,  # noqa: E402
+                    stack_runner)
+from sprout_check import DEFAULT_ROI, parse_roi  # noqa: E402
+from aim import Aim, Camera, locate_runner  # noqa: E402
 from bloom import BloomAlarm, expected_date, flower_window_open  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
@@ -71,10 +75,21 @@ CAMERA_STATUS_URL = ENV.get("FARM_CAMERA_STATUS_URL", "http://127.0.0.1:8789/cam
 CAMERA_MAX_BYTES = 6 * 1024 * 1024
 TIMELAPSE_MINUTES = interval_minutes(ENV.get("FARM_TIMELAPSE_MINUTES", "15"))
 TIMELAPSE_DIR = HERE / ENV.get("FARM_TIMELAPSE_DIR", "timelapse")
+# 위쪽 웹캠(ESP-CAM) 원본. 아이폰 폴더와 섞지 않는다. 주소가 비면 저장하지 않는다.
+WEBCAM_TIMELAPSE_DIR = HERE / ENV.get("FARM_WEBCAM_TIMELAPSE_DIR", "timelapse-webcam")
 TIMELAPSE_STALE_MS = 8000
 TIMELAPSE_TICK_SECONDS = 20
 # 싹 감지: 몇 분마다 사진을 보고 새 초록 점이 이어지면 한 번 알린다. 0이면 끈다
 SPROUT_MINUTES = int(ENV.get("FARM_SPROUT_MINUTES", "5") or "0")
+# 싹 감지를 위쪽 웹캠(ESP-CAM)으로도 한다. 같은 서버의 camera-gateway가 받는 사진을 쓴다. 주소를 비우면 끈다
+WEBCAM_SNAPSHOT_URL = ENV.get("FARM_WEBCAM_SNAPSHOT_URL", "http://127.0.0.1:8789/camera/snapshot.jpg")
+WEBCAM_STREAM_URL = ENV.get("FARM_WEBCAM_STREAM_URL", "").strip()
+WEBCAM_ROI_FIXED = ENV.get("FARM_WEBCAM_SPROUT_ROI", "")   # 적으면 화분을 스스로 찾지 않고 이 영역(또는 조준 화면 지정)을 쓴다
+WEBCAM_ROI = WEBCAM_ROI_FIXED or "0.444,0.225,0.222,0.275"    # 11/30 07시 카메라 위치의 흙 부분
+WEBCAM_BLOB_MIN = ENV.get("FARM_WEBCAM_BLOB_MIN", "8")       # 싹으로 칠 최소 점 수. 화분이 크게 찍히면 아래 비율로 커진다
+WEBCAM_BLOB_RATIO = "0.0003"                                 # 흙 영역 점 수 대비 (11/30 위치에서 12점. 9점이면 빛 변화에 오탐)
+IPHONE_BLOB_RATIO = "0.00027"
+SETTLING_SECONDS = 60                                        # 카메라 영역이나 기준 사진을 맞추는 동안의 확인 간격
 # 꽃 확인: 몇 분마다 사진을 보고 붉은 꽃을 찾는다. 0이면 끈다. 알림은 예상일 2주 전부터만 보낸다
 FLOWER_MINUTES = int(ENV.get("FARM_FLOWER_MINUTES", "10") or "0")
 # Pillow가 있는 파이썬 (예: 다른 프로젝트 venv의 bin/python). 비우면 게이트웨이와 같은 파이썬
@@ -277,6 +292,11 @@ MONITOR = None
 LIGHT = None
 TIMELAPSE = None
 SPROUT = None
+WEBCAM = None
+WEBCAM_STACK = None
+AIM = None
+SPROUT_WAKE = threading.Event()
+WEBCAM_WAKE = threading.Event()
 BLOOM = None
 FLOWER = None
 
@@ -384,8 +404,35 @@ def fetch_timelapse_jpeg():
     return body
 
 
+def fetch_webcam_timelapse_jpeg():
+    """위쪽 웹캠의 지금 원본. 끊기면 None. 다시 인코딩하지 않는다."""
+    if not WEBCAM_SNAPSHOT_URL:
+        WEBCAM_TIMELAPSE.last_error = "웹캠을 설정하지 않았어요"
+        return None
+    jpeg = fetch_webcam_jpeg()
+    if jpeg is None:
+        WEBCAM_TIMELAPSE.last_error = "웹캠 사진을 가져오지 못했어요"
+        return None
+    return jpeg
+
+
+def webcam_timelapse_enabled():
+    return bool(WEBCAM_SNAPSHOT_URL)
+
+
+def webcam_stream_url():
+    """위쪽 웹캠 MJPEG. 주소를 따로 안 주면 스냅샷 주소의 /stream 을 쓴다."""
+    if WEBCAM_STREAM_URL:
+        return WEBCAM_STREAM_URL
+    marker = "/snapshot.jpg"
+    if WEBCAM_SNAPSHOT_URL.endswith(marker):
+        return WEBCAM_SNAPSHOT_URL[:-len(marker)] + "/stream"
+    return ""
+
+
 def timelapse_loop():
     announced = None
+    webcam_announced = None
     while not stop_event.is_set():
         try:
             slot = TIMELAPSE.slot_path().name
@@ -400,6 +447,19 @@ def timelapse_loop():
                     log.info("타임랩스 건너뜀 %s: %s", slot, TIMELAPSE.last_error)
         except Exception:
             log.exception("타임랩스 저장 실패")
+        try:
+            if webcam_timelapse_enabled() and WEBCAM_TIMELAPSE.needs_save():
+                slot = WEBCAM_TIMELAPSE.slot_path().name
+                jpeg = fetch_webcam_timelapse_jpeg()
+                saved = WEBCAM_TIMELAPSE.save(jpeg) if jpeg else None
+                if saved:
+                    log.info("웹캠 타임랩스 저장 %s (%d바이트)", saved.name, saved.stat().st_size)
+                    webcam_announced = None
+                elif webcam_announced != slot:
+                    webcam_announced = slot
+                    log.info("웹캠 타임랩스 건너뜀 %s: %s", slot, WEBCAM_TIMELAPSE.last_error)
+        except Exception:
+            log.exception("웹캠 타임랩스 저장 실패")
         stop_event.wait(TIMELAPSE_TICK_SECONDS)
 
 
@@ -420,6 +480,13 @@ def fetch_fresh_jpeg():
     return body if kind.startswith("image/") and is_jpeg(body) else None
 
 
+def pause(wake, watcher):
+    """다음 확인까지 기다린다. 영역을 맞추는 중이면 짧게, 조준 화면에서 저장하면 바로 깬다."""
+    seconds = min(SETTLING_SECONDS, SPROUT_MINUTES * 60) if watcher.unsettled() else SPROUT_MINUTES * 60
+    wake.wait(seconds)
+    wake.clear()
+
+
 def sprout_loop():
     while not stop_event.is_set():
         try:
@@ -432,7 +499,66 @@ def sprout_loop():
                         log.info("싹 감지 실패: %s", last.get("error"))
         except Exception:
             log.exception("싹 감지 실패")
-        stop_event.wait(SPROUT_MINUTES * 60)
+        pause(SPROUT_WAKE, SPROUT)
+
+
+def fetch_webcam_jpeg():
+    """위쪽 웹캠의 지금 사진. 받지 못하면 None."""
+    try:
+        with urllib.request.urlopen(WEBCAM_SNAPSHOT_URL, timeout=8) as response:
+            kind = response.headers.get("Content-Type", "")
+            body = response.read(CAMERA_MAX_BYTES + 1)
+    except Exception:
+        return None
+    return body if kind.startswith("image/") and len(body) <= CAMERA_MAX_BYTES and is_jpeg(body) else None
+
+
+def webcam_check():
+    directory = STATE_DIR / "sprout_cam"
+    frames = collect_frames(fetch_webcam_jpeg, directory / "frames", wait=stop_event.wait)
+    if not frames:
+        return None
+    out = directory / "sprout_last.jpg"
+    stacked = WEBCAM_STACK(frames, out)
+    if not stacked.get("ok"):
+        log.info("웹캠 싹 감지 실패: %s", stacked.get("error"))
+        return None
+    return WEBCAM.check(out, load_plant()["started_on"])
+
+
+def webcam_loop():
+    while not stop_event.is_set():
+        try:
+            if not WEBCAM.detected():
+                result = webcam_check()
+                last = (result or {}).get("last") or {}
+                if result and not last.get("ok"):
+                    log.info("웹캠 싹 감지 실패: %s", last.get("error"))
+        except Exception:
+            log.exception("웹캠 싹 감지 실패")
+        pause(WEBCAM_WAKE, WEBCAM)
+
+
+def webcam_preview(path):
+    """조준 화면용 웹캠 사진: 세 장을 합쳐 밝혀서 보여 준다."""
+    frames = collect_frames(fetch_webcam_jpeg, path.parent / "webcam_frames", count=4, minimum=1, pause=0.3)
+    return bool(frames) and WEBCAM_STACK(frames[:3], path).get("ok") is True
+
+
+def iphone_preview(path):
+    jpeg = fetch_fresh_jpeg()
+    if not jpeg:
+        return False
+    path.write_bytes(jpeg)
+    return True
+
+
+def camera_alert(message):
+    notify("camera", message)
+
+
+def webcam_enabled():
+    return SPROUT_MINUTES > 0 and bool(WEBCAM_SNAPSHOT_URL)
 
 
 def bloom_loop():
@@ -466,12 +592,15 @@ def observed_payload():
     """사진으로 확인된 상태. 웹의 식물 그림이 이것을 우선해서 쓴다."""
     plant = load_plant()
     sprout = SPROUT.status()
+    webcam = WEBCAM.status()
     flower = FLOWER.status()
     expected = expected_date(plant.get("started_on"), plant.get("preset"))
     # 그림의 "꽃"은 알림 기간에 확인된 꽃만 쓴다 (그 전의 붉은 점은 줄기·잎일 수 있다)
     return {
-        "stage": observed_stage(sprout, flower if flower.get("alerted") else None),
+        "stage": observed_stage(sprout if sprout.get("detected_at") else webcam,   # 어느 카메라든 싹을 봤으면 새싹
+                                flower if flower.get("alerted") else None),
         "sprout": dict(sprout, enabled=SPROUT_MINUTES > 0),
+        "sprout_webcam": dict(webcam, enabled=webcam_enabled()),
         "flower": dict(flower, enabled=FLOWER_MINUTES > 0),
         "expected": expected.isoformat() if expected else None,
         "window_open": flower_window_open(plant.get("started_on"), plant.get("preset"), datetime.now(KST).date()),
@@ -531,6 +660,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(load_plant())
             elif url.path == "/api/camera.jpg":
                 self.send_camera()
+            elif url.path == "/api/webcam.mjpg":
+                self.send_webcam_stream()
             elif url.path == "/api/camera/status":
                 self.send_json(camera_status())
             elif url.path == "/api/light":
@@ -540,6 +671,20 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/timelapse/frames":
                 day = query.get("day", [""])[0] or None
                 self.send_json(TIMELAPSE.frames(day))
+            elif url.path == "/api/timelapse/webcam":
+                status = WEBCAM_TIMELAPSE.status()
+                status["enabled"] = webcam_timelapse_enabled()
+                self.send_json(status)
+            elif url.path == "/api/timelapse/webcam/frames":
+                day = query.get("day", [""])[0] or None
+                self.send_json(WEBCAM_TIMELAPSE.frames(day))
+            elif url.path.startswith("/api/timelapse/webcam/file/"):
+                name = urllib.parse.unquote(url.path[len("/api/timelapse/webcam/file/"):])
+                path = WEBCAM_TIMELAPSE.frame_path(name)
+                if path is None:
+                    self.send_json({"error": "없는 사진이에요"}, 404)
+                else:
+                    self.send_bytes(path.read_bytes(), "image/jpeg", "public, max-age=86400")
             elif url.path.startswith("/api/timelapse/file/"):
                 name = urllib.parse.unquote(url.path[len("/api/timelapse/file/"):])
                 path = TIMELAPSE.frame_path(name)
@@ -547,12 +692,25 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "없는 사진이에요"}, 404)
                 else:
                     self.send_bytes(path.read_bytes(), "image/jpeg", "public, max-age=86400")
+            elif url.path in ("/aim", "/aim/"):
+                self.send_html("aim.html")
+            elif url.path in ("/api/aim", "/api/aim/measure"):
+                name = query.get("camera", [""])[0]
+                find = query.get("find", [""])[0] == "1"
+                self.send_json(AIM.status(name) if url.path == "/api/aim" else AIM.measure(name, find))
+            elif url.path == "/api/aim/frame.jpg":
+                body = AIM.frame(query.get("camera", [""])[0])
+                if body:
+                    self.send_bytes(body, "image/jpeg", "no-store")
+                else:
+                    self.send_json({"error": "카메라 사진을 가져오지 못했어요"}, 503)
             elif url.path == "/api/observed":
                 self.send_json(observed_payload())
             elif url.path == "/api/bloom":
                 self.send_json(BLOOM.status(load_plant()))
             elif url.path == "/api/sprout":
-                self.send_json(dict(SPROUT.status(), enabled=SPROUT_MINUTES > 0, every_minutes=SPROUT_MINUTES))
+                self.send_json(dict(SPROUT.status(), enabled=SPROUT_MINUTES > 0, every_minutes=SPROUT_MINUTES,
+                                    webcam=dict(WEBCAM.status(), enabled=webcam_enabled())))
             else:
                 self.send_json({"error": "없는 주소예요"}, 404)
         except ValueError:
@@ -589,6 +747,40 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_webcam_stream(self):
+        """위쪽 웹캠 MJPEG를 그대로 이어 보낸다. 화면이 끊기면 여기서도 끊긴다."""
+        url = webcam_stream_url()
+        if not url:
+            self.send_json({"error": "웹캠을 설정하지 않았어요"}, 404)
+            return
+        try:
+            upstream = urllib.request.urlopen(url, timeout=20)
+        except Exception:
+            self.send_json({"error": "웹캠 영상을 가져오지 못했어요"}, 503)
+            return
+        kind = upstream.headers.get("Content-Type", "")
+        if getattr(upstream, "status", 200) != 200 or not kind.startswith("multipart/"):
+            upstream.close()
+            self.send_json({"error": "웹캠 영상을 가져오지 못했어요"}, 503)
+            return
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            while not stop_event.is_set():
+                chunk = upstream.read(16384)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            pass
+        finally:
+            upstream.close()
+
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         handlers = {
@@ -596,6 +788,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/light/schedule": lambda body: LIGHT.set_schedule(body),
             "/api/light/switch": lambda body: LIGHT.switch(body.get("on") if isinstance(body, dict) else None),
             "/api/sprout/reset": self.post_sprout_reset,
+            "/api/aim": lambda body: AIM.save(body),
         }
         if path not in handlers:
             self.send_json({"error": "없는 주소예요"}, 404)
@@ -628,6 +821,7 @@ class Handler(BaseHTTPRequestHandler):
             notify("plant", "키우는 식물을 바꿨어요: {} ({})".format(plant["name"], started))
         if before["started_on"] != plant["started_on"]:
             SPROUT.reset(plant["started_on"])   # 새로 심었으면 싹 감지도 처음부터
+            WEBCAM.reset(plant["started_on"])
             FLOWER.reset(plant["started_on"])
         BLOOM.check(plant)
         return plant
@@ -635,11 +829,16 @@ class Handler(BaseHTTPRequestHandler):
     def post_sprout_reset(self, body):
         if body != {"confirm": True}:
             raise ValueError("{\"confirm\": true} 로 보내 주세요")
-        return SPROUT.reset(load_plant()["started_on"])
+        started_on = load_plant()["started_on"]
+        WEBCAM.reset(started_on)
+        result = SPROUT.reset(started_on)
+        SPROUT_WAKE.set()
+        WEBCAM_WAKE.set()
+        return result
 
 
 def main():
-    global DB, MONITOR, LIGHT, TIMELAPSE, SPROUT, BLOOM, FLOWER
+    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUT, WEBCAM, WEBCAM_STACK, BLOOM, FLOWER, AIM
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     DB = db_connect()
     MONITOR = Monitor()
@@ -648,15 +847,53 @@ def main():
     LIGHT = LightController(LIGHT_PATH, command_runner(PLUG_PYTHON, PLUG_SCRIPT, plug_env), notify, configured=bool(TAPO_HOST))
     threading.Thread(target=light_loop, name="farm-light", daemon=True).start()
     TIMELAPSE = Saver(TIMELAPSE_DIR, TIMELAPSE_MINUTES)
+    WEBCAM_TIMELAPSE = Saver(WEBCAM_TIMELAPSE_DIR, TIMELAPSE_MINUTES)
     threading.Thread(target=timelapse_loop, name="farm-timelapse", daemon=True).start()
-    sprout_env = {"FARM_SPROUT_ROI": ENV["FARM_SPROUT_ROI"]} if ENV.get("FARM_SPROUT_ROI") else {}
-    SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, str(HERE / "sprout_check.py"), sprout_env), notify)
+    script = str(HERE / "sprout_check.py")
+    phone_roi = parse_roi(ENV.get("FARM_SPROUT_ROI", "")) if ENV.get("FARM_SPROUT_ROI") else DEFAULT_ROI
+
+    def phone_env():
+        return {"FARM_SPROUT_ROI": roi_text(SPROUT.roi()), "FARM_GREEN_BLOB_RATIO": IPHONE_BLOB_RATIO}
+
+    SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, script, phone_env), notify,
+                         default_roi=phone_roi, camera="아이폰 카메라", camera_notify=camera_alert)
+
+    def webcam_env():
+        return {"FARM_SPROUT_ROI": roi_text(WEBCAM.roi()), "FARM_GREEN_BLOB_MIN": WEBCAM_BLOB_MIN,
+                "FARM_GREEN_BLOB_RATIO": WEBCAM_BLOB_RATIO}
+
+    measure = locate_runner(IMAGE_PYTHON, script, webcam_env)
+
+    def webcam_locate(frame):
+        return measure(frame).get("found")
+
+    WEBCAM = SproutWatch(STATE_DIR / "sprout_cam", check_runner(IMAGE_PYTHON, script, webcam_env), notify,
+                         label="위쪽 웹캠에 싹이 난 것 같아 보여요", default_roi=parse_roi(WEBCAM_ROI),
+                         locate=None if WEBCAM_ROI_FIXED else webcam_locate, camera="위쪽 웹캠",
+                         camera_notify=camera_alert)
+    WEBCAM_STACK = stack_runner(IMAGE_PYTHON, script, webcam_env)
+
+    def flower_env():
+        # 꽃을 찾는 영역은 아이폰의 흙 영역에서 따라 만든다 (FARM_BLOOM_ROI를 적으면 그것을 쓴다)
+        env = {"FARM_SPROUT_ROI": roi_text(FLOWER.roi())}
+        if ENV.get("FARM_BLOOM_ROI"):
+            env["FARM_BLOOM_ROI"] = ENV["FARM_BLOOM_ROI"]
+        return env
+
+    FLOWER = SproutWatch(STATE_DIR / "flower", check_runner(IMAGE_PYTHON, script, flower_env, extra_args=("--red",)),
+                         notify, kind="flower", label="꽃이 핀 것 같아요", default_roi=phone_roi, camera="아이폰 카메라",
+                         # 싹 확인이 끝나기 전에는 싹 감지기가 위치 알림을 보내므로 겹치지 않게 조용히 있는다
+                         camera_notify=lambda message: camera_alert(message) if SPROUT.detected() else None)
+
+    phone_measure = locate_runner(IMAGE_PYTHON, script, phone_env)
+    AIM = Aim(STATE_DIR / "aim", [
+        Camera("webcam", "위쪽 웹캠", [WEBCAM], webcam_preview, measure, auto=True, wake=WEBCAM_WAKE),
+        Camera("iphone", "아이폰", [SPROUT, FLOWER], iphone_preview, phone_measure, auto=False, wake=SPROUT_WAKE),
+    ])
     if SPROUT_MINUTES > 0:
         threading.Thread(target=sprout_loop, name="farm-sprout", daemon=True).start()
-    flower_env = {"FARM_BLOOM_ROI": ENV["FARM_BLOOM_ROI"]} if ENV.get("FARM_BLOOM_ROI") else {}
-    FLOWER = SproutWatch(STATE_DIR / "flower",
-                         check_runner(IMAGE_PYTHON, str(HERE / "sprout_check.py"), flower_env, extra_args=("--red",)),
-                         notify, kind="flower", label="꽃이 핀 것 같아요")
+    if webcam_enabled():
+        threading.Thread(target=webcam_loop, name="farm-webcam", daemon=True).start()
     if FLOWER_MINUTES > 0:
         threading.Thread(target=flower_loop, name="farm-flower", daemon=True).start()
     BLOOM = BloomAlarm(STATE_DIR / "bloom.json", notify)
@@ -666,14 +903,18 @@ def main():
 
     def shutdown(*_):
         stop_event.set()
+        SPROUT_WAKE.set()
+        WEBCAM_WAKE.set()
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
-    log.info("시작: %s 를 %d초마다 읽음, 웹 http://%s:%d/ , Telegram %s, 조명 플러그 %s, 타임랩스 %d분",
+    log.info("시작: %s 를 %d초마다 읽음, 웹 http://%s:%d/ , Telegram %s, 조명 플러그 %s, 타임랩스 %d분, 웹캠 타임랩스 %s",
              FARM_URL, POLL_SECONDS, LISTEN_HOST, LISTEN_PORT, "켜짐" if TG_TOKEN and TG_CHAT else "꺼짐",
-             "설정됨" if TAPO_HOST else "미설정", TIMELAPSE_MINUTES)
-    log.info("싹 감지: %s", "{}분마다".format(SPROUT_MINUTES) if SPROUT_MINUTES > 0 else "꺼짐")
+             "설정됨" if TAPO_HOST else "미설정", TIMELAPSE_MINUTES,
+             "켜짐" if webcam_timelapse_enabled() else "꺼짐")
+    log.info("싹 감지: %s, 위쪽 웹캠 %s", "{}분마다".format(SPROUT_MINUTES) if SPROUT_MINUTES > 0 else "꺼짐",
+             "켜짐" if webcam_enabled() else "꺼짐")
     try:
         server.serve_forever()
     finally:

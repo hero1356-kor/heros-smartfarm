@@ -4,6 +4,8 @@
 Pillow가 있는 파이썬으로 실행한다 (게이트웨이 자체는 표준 라이브러리만 쓴다).
 
 사용: sprout_check.py [--red] <사진.jpg> [<기준 사진.jpg>]
+  --stack <결과.jpg> <사진.jpg> ...: 어두운 웹캠 사진 여러 장을 합쳐 밝힌다 (확인은 결과 사진으로 한다)
+  --locate <사진.jpg>: 위에서 본 사진에서 화분 흙 타원을 찾고, 밝기와 선명도를 잰다 (pot_locate.py)
   --red: 초록 대신 꽃을 찾는다. 빨강~분홍~자홍(색상 290~360°, 0~6°)이면서 채도와 밝기가 충분한 점이다.
          갈색 흙과 붉은빛 줄기(주황 쪽 색상)는 빠진다. 흰 꽃과 보라 꽃은 아직 못 찾는다.
          영역은 화분 위 식물 전체(FARM_BLOOM_ROI), 위치 맞추기는 화분 테두리(FARM_SPROUT_ROI)로 한다.
@@ -29,12 +31,17 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 SCALE = 3
 GREEN_MIN = 10
 FLOWER_SAT_MIN = 40                          # 꽃: 채도(%) 이상. 아래 색상 범위 안이고 밝기 30% 이상인 점
 FLOWER_VALUE_MIN = 0.30
 FLOWER_HUE = (290, 6)                        # 색상(도): 290~360과 0~6. 7~20(갈색 흙, 붉은 줄기)은 뺀다
 DIFF_MIN = 15
+RAW_BRIGHT_MIN = 18                          # 웹캠 합치기: 원래 화분 밝기가 이보다 낮으면 조명이 꺼진 것
+TARGET_BRIGHT = 70                           # 합친 사진의 화분 밝기 목표 (아이폰 사진과 비슷하게)
+MAX_GAIN = 3.0
 # 꽃: 기준 사진에서 이미 자홍~분홍~빨강 계열(색상 270~360°, 0~20°)이고 채도 25% 이상, 밝기 22% 이상이던 자리와
 # 그 둘레 2점은 보지 않는다. 포스터와 그 가장자리 띠는 노출에 따라 색이 꽃 범위로 넘어오기 때문이다 (11/29 타임랩스).
 # 뒤쪽 검은 천(밝기 약 17%)은 빼지 않으므로 그 앞에 핀 꽃은 잡는다.
@@ -47,6 +54,12 @@ DEFAULT_ROI = (0.468, 0.706, 0.278, 0.073)   # 11/29 20:45 카메라 위치 기�
 BLOOM_ROI = (0.468, 0.461, 0.315, 0.253)     # 화분 위 식물 전체 (y 약 400~1372px, 1080x1920 기준). 맨 위 조명 빛 번짐은 뺀다
 CENTER_RADIUS = 0.4                          # 타원 반지름 대비 이 안쪽은 "중앙"
 MAX_SHIFT = 0.09                             # 맞춰 볼 이동 범위 (사진 가로 대비, 1080px 사진에서 약 ±97px)
+# 카메라가 옮겨졌는지: 화분 밖 장면의 흑백 상관계수가 (화분에 맞춘 이동과 이동 없음 둘 다) 이보다 낮거나,
+# 화분 이동이 맞춰 볼 범위 끝까지 갔으면 옮긴 것.
+# 11/29~30 사진: 카메라가 그대로면 0.86~1.00, 14% 넘게 옮기거나 6도 넘게 돌리거나 15% 확대·축소하면 0.81 이하
+MATCH_MIN = 0.80
+SHIFT_LIMIT = 0.085
+MATCH_SIDE = 128
 
 
 def parse_roi(text):
@@ -188,7 +201,43 @@ def blobs(points):
     return groups
 
 
-def analyse(frame, baseline, roi, mode="green", anchor=None):
+def bloom_from_soil(soil):
+    """흙 타원에서 꽃을 찾을 영역(화분 위 식물 전체)을 만든다. 카메라를 옮겨 흙 위치가 바뀌면 함께 따라간다."""
+    cx, cy, rx, ry = soil
+    return (cx, cy - ry * 3.36, rx * 1.133, ry * 3.47)
+
+
+def scene_match(frame, baseline, shift, exclude):
+    """이동(shift, 원본 px)을 맞춘 두 사진의 흑백 상관계수. exclude의 타원(흙, 식물 자리)은 자라면 달라지므로 뺀다."""
+    from PIL import Image
+    width, height = frame.size
+    scale = MATCH_SIDE / max(width, height)
+    size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    sx, sy = shift
+    # 줄이기 전에 원본에서 이동을 맞춘다 (줄인 뒤에 맞추면 반 점씩 어긋나 가는 철망이 달라 보인다)
+    now = frame.convert("L").crop((sx, sy, sx + width, sy + height)).resize(size, Image.BOX).load()
+    before = baseline.convert("L").resize(size, Image.BOX).load()
+    w, h = size
+    left, top = max(0.0, -sx * scale), max(0.0, -sy * scale)                   # 맞춘 뒤에도 두 사진에 모두 있는 부분
+    right, bottom = min(w, (width - sx) * scale), min(h, (height - sy) * scale)
+    ellipses = [(r[0] * w, r[1] * h, r[2] * w * 1.05, r[3] * h * 1.05) for r in exclude]
+    pairs = []
+    for y in range(int(top + 0.999), int(bottom)):
+        for x in range(int(left + 0.999), int(right)):
+            if any(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1 for cx, cy, rx, ry in ellipses):
+                continue
+            pairs.append((now[x, y], before[x, y]))
+    if len(pairs) < w * h * 0.15:
+        return None                                   # 비교할 화분 밖 장면이 너무 적으면 판단하지 않는다
+    count = len(pairs)
+    mean_a = sum(a for a, _ in pairs) / count
+    mean_b = sum(b for _, b in pairs) / count
+    top = sum((a - mean_a) * (b - mean_b) for a, b in pairs)
+    bottom = (sum((a - mean_a) ** 2 for a, _ in pairs) * sum((b - mean_b) ** 2 for _, b in pairs)) ** 0.5
+    return top / bottom if bottom > count * 4 else None   # 밋밋한 장면(상관을 잴 무늬가 없음)은 판단하지 않는다
+
+
+def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None):
     """anchor: 위치를 맞출 때 쓸 영역 (꽃은 화분 테두리). 없으면 roi로 맞춘다."""
     threshold = FLOWER_SAT_MIN if mode == "red" else GREEN_MIN
     shift_x = shift_y = 0
@@ -210,12 +259,28 @@ def analyse(frame, baseline, roi, mode="green", anchor=None):
         new = [p for p in hits if p not in static]
     else:
         def is_new(p):
+            if baseline is None:
+                return True
             old = before.get((p[0] - sx, p[1] - sy))
-            return old is None or now[p][0] - old[0] >= DIFF_MIN
+            # 기준 사진에 짝이 없는 점(사진이나 타원 가장자리)은 비교할 수 없으니 세지 않는다 (11/30 웹캠: 화분이 사진 위쪽에 걸쳐 오탐)
+            return old is not None and now[p][0] - old[0] >= DIFF_MIN
         new = [p for p in hits if is_new(p)]
+    smallest = BLOB_MIN[mode]
+    if blob_ratio and mode == "green":                # 화분이 크게 찍히면 싹도 크게 찍힌다
+        smallest = max(smallest, round(blob_ratio * len(now)))
+    match = None
+    moved_camera = False
+    if baseline is not None:
+        soil = anchor or roi
+        exclude = [soil] if mode == "green" else [soil, roi]
+        # 화분에 맞춘 이동으로 장면이 맞으면 카메라가 조금 움직인 것, 이동 없이 맞으면 화분만 밀린 것.
+        # 둘 다 아니면 카메라를 옮긴 것으로 본다
+        scores = [scene_match(frame, baseline, offset, exclude) for offset in {(shift_x, shift_y), (0, 0)}]
+        match = max((v for v in scores if v is not None), default=None)
+        moved_camera = (match is not None and match < MATCH_MIN) or max(abs(shift_x), abs(shift_y)) >= SHIFT_LIMIT * width
     found = []
     for group in blobs(new):
-        if len(group) < BLOB_MIN[mode]:
+        if len(group) < smallest:
             continue
         u = sum(now[p][2] for p in group) / len(group)
         v = sum(now[p][3] for p in group) / len(group)
@@ -230,11 +295,94 @@ def analyse(frame, baseline, roi, mode="green", anchor=None):
         "blobs": found[:10],
         "roi_px": len(now),
         "shift": [shift_x, shift_y],
+        "match": None if match is None else round(match, 3),
+        "moved": moved_camera,
+        "blob_min": smallest,
     }
+
+
+def stack(paths, out, roi):
+    """어두운 웹캠용: 사진 여러 장을 평균해 노이즈를 줄이고, 화분 밝기가 TARGET_BRIGHT쯤 되게 밝혀 out에 저장한다.
+    웹캠의 자동 색 보정은 시간에 따라 흔들려서(11/30 아침에 초록빛이 오르내림), 화분 영역의 평균이 회색이 되게
+    색 채널을 맞춘다. 작은 싹은 평균에 거의 영향이 없어 초록으로 남는다.
+    원래 너무 어두우면(조명 꺼짐) 밝히지 않는다. 그러면 확인 단계에서 어두운 사진으로 건너뛴다."""
+    from PIL import Image, ImageDraw, ImageStat
+    frames = []
+    for path in paths:
+        image = Image.open(path).convert("RGB")
+        if frames and image.size != frames[0].size:
+            continue
+        frames.append(image)
+    if not frames:
+        raise ValueError("합칠 사진이 없어요")
+    grid = excess_map(frames[len(frames) // 2], roi)
+    if not grid:
+        raise ValueError("화분 영역이 사진 밖이에요")
+    raw = sum(item[1] for item in grid.values()) / len(grid)
+    gain = min(MAX_GAIN, max(1.0, TARGET_BRIGHT / raw)) if raw >= RAW_BRIGHT_MIN else 1.0
+    table = [min(255, int(value * gain + 0.5)) for value in range(256)] * 3
+    mean = frames[0].point(table)
+    for count, image in enumerate(frames[1:], start=2):
+        mean = Image.blend(mean, image.point(table), 1 / count)
+    if raw >= RAW_BRIGHT_MIN:                 # 어두운 사진은 색도 건드리지 않는다
+        width, height = mean.size
+        cx, cy, rx, ry = roi[0] * width, roi[1] * height, roi[2] * width, roi[3] * height
+        mask = Image.new("L", mean.size, 0)
+        ImageDraw.Draw(mask).ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=255)
+        averages = ImageStat.Stat(mean, mask).mean
+        level = sum(averages) / 3
+        balance = []
+        for average in averages:
+            scale = min(1.5, max(0.67, level / max(1.0, average)))
+            balance.extend(min(255, int(value * scale + 0.5)) for value in range(256))
+        mean = mean.point(balance)
+    mean.save(out, "JPEG", quality=95)
+    return {"ok": True, "frames": len(frames), "raw_bright": round(raw), "gain": round(gain, 2)}
+
+
+def sharpness(image, roi):
+    """화분 둘레의 선명도(초점). 같은 구도에서 클수록 또렷하다."""
+    from PIL import ImageFilter, ImageStat
+    width, height = image.size
+    small = image.convert("L").resize((max(1, width // 2), max(1, height // 2)))
+    w, h = small.size
+    box = (max(0, int((roi[0] - roi[2] * 1.2) * w)), max(0, int((roi[1] - roi[3] * 1.2) * h)),
+           min(w, int((roi[0] + roi[2] * 1.2) * w)), min(h, int((roi[1] + roi[3] * 1.2) * h)))
+    if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+        return 0.0
+    edges = small.crop(box).filter(ImageFilter.FIND_EDGES)
+    return round(ImageStat.Stat(edges.crop((1, 1, edges.width - 1, edges.height - 1))).rms[0], 1)
 
 
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--locate"]:
+        try:
+            from PIL import Image
+            import pot_locate
+            frame = Image.open(args[1]).convert("RGB")
+            found = None if os.environ.get("FARM_NO_LOCATE") else pot_locate.locate(frame)
+            roi = found["roi"] if found else parse_roi(os.environ.get("FARM_SPROUT_ROI", ""))
+            soil = excess_map(frame, roi)
+            result = {"ok": True, "found": found, "sharpness": sharpness(frame, roi),
+                      "bright": round(sum(item[1] for item in soil.values()) / len(soil)) if soil else 0}
+        except ImportError:
+            result = {"ok": False, "error": "Pillow가 없어요. FARM_IMAGE_PYTHON에 Pillow가 있는 파이썬을 지정해 주세요"}
+        except Exception as exc:
+            result = {"ok": False, "error": "{}: {}".format(exc.__class__.__name__, exc)[:200]}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+    if args[:1] == ["--stack"]:
+        try:
+            if len(args) < 3:
+                raise ValueError("사용: sprout_check.py --stack <결과.jpg> <사진.jpg> ...")
+            result = stack(args[2:], args[1], parse_roi(os.environ.get("FARM_SPROUT_ROI", "")))
+        except ImportError:
+            result = {"ok": False, "error": "Pillow가 없어요. FARM_IMAGE_PYTHON에 Pillow가 있는 파이썬을 지정해 주세요"}
+        except Exception as exc:
+            result = {"ok": False, "error": "{}: {}".format(exc.__class__.__name__, exc)[:200]}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
     mode = "red" if "--red" in args else "green"
     args = [a for a in args if a != "--red"]
     try:
@@ -242,17 +390,20 @@ def main():
         if len(args) not in (1, 2):
             raise ValueError("사용: sprout_check.py [--red] <사진.jpg> [<기준 사진.jpg>]")
         soil = parse_roi(os.environ.get("FARM_SPROUT_ROI", ""))
+        if os.environ.get("FARM_GREEN_BLOB_MIN"):     # 카메라마다 화분이 찍히는 크기가 다르다
+            BLOB_MIN["green"] = int(os.environ["FARM_GREEN_BLOB_MIN"])
         if mode == "red":
-            roi = parse_roi(os.environ.get("FARM_BLOOM_ROI", "")) if os.environ.get("FARM_BLOOM_ROI") else BLOOM_ROI
+            roi = parse_roi(os.environ["FARM_BLOOM_ROI"]) if os.environ.get("FARM_BLOOM_ROI") else bloom_from_soil(soil)
         else:
             roi = soil
+        ratio = float(os.environ["FARM_GREEN_BLOB_RATIO"]) if os.environ.get("FARM_GREEN_BLOB_RATIO") else None
         frame = Image.open(args[0]).convert("RGB")
         baseline = None
         if len(args) == 2:
             baseline = Image.open(args[1]).convert("RGB")
             if baseline.size != frame.size:
                 baseline = baseline.resize(frame.size)
-        result = analyse(frame, baseline, roi, mode, anchor=soil)
+        result = analyse(frame, baseline, roi, mode, anchor=soil, blob_ratio=ratio)
     except ImportError:
         result = {"ok": False, "error": "Pillow가 없어요. FARM_IMAGE_PYTHON에 Pillow가 있는 파이썬을 지정해 주세요"}
     except Exception as exc:  # 어떤 오류든 한 줄 JSON으로 알린다

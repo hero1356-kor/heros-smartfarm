@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>카메라 조준 · Hero's SmartFarm</title>
+<style>
+  :root { --bg:#1f1e1c; --card:#262523; --line:#3a3936; --ink:#e9e7df; --muted:#a7a59b; --clay:#d97757; --ok:#a3b884; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 13px/1.5 -apple-system, "Apple SD Gothic Neo", sans-serif; padding: 12px; max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 17px; margin-bottom: 8px; }
+  a { color: var(--clay); text-decoration: none; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin-bottom: 8px; }
+  button { height: 36px; background: var(--card); color: var(--ink); border: 1px solid var(--line); font: inherit; font-weight: 600; cursor: pointer; }
+  .row button + button { border-left: 0; }
+  .row button:first-child { border-radius: 8px 0 0 8px; }
+  .row button:last-child { border-radius: 0 8px 8px 0; }
+  .row button:only-child { border-radius: 8px; }
+  button.on { background: rgba(217,119,87,.18); color: #eab09b; }
+  button:disabled { color: #6d6b64; cursor: default; }
+  .view { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #000; min-height: 160px; touch-action: manipulation; }
+  .view img { display: block; width: 100%; max-height: 62vh; object-fit: contain; margin: 0 auto; }
+  .view svg { position: absolute; pointer-events: none; overflow: hidden; }
+  #guide { margin: 8px 0; color: #eab09b; min-height: 20px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+  dt { color: var(--muted); } dd { text-align: right; }
+  footer { margin-top: 8px; color: var(--muted); font-size: 11px; display: flex; justify-content: space-between; gap: 8px; }
+</style>
+</head>
+<body>
+<h1>카메라 조준</h1>
+<div class="row"><button type="button" id="cWeb" class="on">위쪽 웹캠</button><button type="button" id="cPhone">아이폰</button></div>
+<div class="view" id="view"><img id="photo" alt="지금 카메라 사진"><svg id="overlay"></svg></div>
+<p id="guide"></p>
+<div class="row">
+  <button type="button" id="bLive" class="on">실시간</button>
+  <button type="button" id="bTap">직접 지정</button>
+  <button type="button" id="bAuto">자동 찾기</button>
+  <button type="button" id="bSave" disabled>저장</button>
+</div>
+<dl>
+  <dt>선명도 (클수록 또렷)</dt><dd id="sSharp">-</dd>
+  <dt>흙 밝기</dt><dd id="sBright">-</dd>
+  <dt>저장된 영역</dt><dd id="sSource">-</dd>
+  <dt>감지 상태</dt><dd id="sState">-</dd>
+</dl>
+<footer><span>하늘색 = 저장된 영역 · 주황색 = 새 영역</span><a href="/">모니터링으로</a></footer>
+<script>
+const $ = (id) => document.getElementById(id);
+const STEPS = ['① 흙의 왼쪽 끝을 눌러 주세요', '② 흙의 오른쪽 끝을 눌러 주세요', '③ 흙의 아래쪽 끝을 눌러 주세요'];
+let camera = 'webcam', status = null, draft = null, taps = [], tapping = false, live = true, busy = false, turn = 0, url = null;
+
+function say(text) { $('guide').textContent = text; }
+
+function draw() {
+  const img = $('photo'), svg = $('overlay'), box = $('view').getBoundingClientRect();
+  if (!img.naturalWidth) { svg.innerHTML = ''; return; }
+  const r = img.getBoundingClientRect(), scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+  const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+  svg.style.left = (r.left - box.left - 1 + (r.width - w) / 2) + 'px';
+  svg.style.top = (r.top - box.top - 1 + (r.height - h) / 2) + 'px';
+  svg.setAttribute('width', w); svg.setAttribute('height', h);
+  const ellipse = (roi, color) => roi ? `<ellipse cx="${roi[0] * w}" cy="${roi[1] * h}" rx="${roi[2] * w}" ry="${roi[3] * h}" fill="none" stroke="${color}" stroke-width="2.5"/>` : '';
+  svg.innerHTML = (tapping ? '' : ellipse(status && status.roi, '#5ad1e6')) + ellipse(draft, '#ff9d6e')
+    + taps.map(([x, y]) => `<circle cx="${x * w}" cy="${y * h}" r="5" fill="#ff9d6e"/>`).join('');
+}
+
+function showStatus() {
+  if (!status) return;
+  $('sSource').textContent = { manual: '직접 지정', auto: '자동으로 찾음', default: '기본값' }[status.roi_source] || '-';
+  $('sState').textContent = status.detected_at ? '싹 확인됨 (' + status.detected_at + ')'
+    : status.needs_roi ? '화분을 지정해야 해요' : status.moved ? '카메라가 움직여 맞추는 중'
+    : status.has_baseline ? '확인 중 (기준 ' + (status.baseline_at || '-') + ')' : '기준 사진을 찍는 중';
+  $('bAuto').disabled = !status.auto;
+}
+
+async function api(path, options) {
+  const res = await fetch(path, Object.assign({ cache: 'no-store' }, options));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '요청 실패');
+  return data;
+}
+
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  const mine = turn;
+  try {
+    const s = await api('/api/aim?camera=' + camera);
+    const res = await fetch(`/api/aim/frame.jpg?camera=${camera}&t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error('카메라 사진을 가져오지 못했어요');
+    const blob = await res.blob();
+    if (mine !== turn) return;
+    status = s; showStatus();
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    $('photo').src = url;
+    const m = await api('/api/aim/measure?camera=' + camera);
+    if (mine !== turn) return;
+    if (m.ok) { $('sSharp').textContent = m.sharpness; $('sBright').textContent = m.bright + (m.bright < 18 ? ' (어두움)' : ''); }
+  } catch (e) { if (mine === turn) say(e.message); }
+  finally { busy = false; }
+}
+
+function stopLive() { live = false; $('bLive').classList.remove('on'); }
+
+function pick(next) {
+  camera = next; turn++; status = null; draft = null; taps = []; tapping = false; busy = false;
+  $('cWeb').classList.toggle('on', next === 'webcam'); $('cPhone').classList.toggle('on', next === 'iphone');
+  $('bTap').classList.remove('on'); $('bSave').disabled = true; $('photo').removeAttribute('src'); $('overlay').innerHTML = '';
+  for (const id of ['sSharp', 'sBright', 'sSource', 'sState']) $(id).textContent = '-';
+  live = true; $('bLive').classList.add('on'); say('사진을 받는 중이에요…');
+  refresh().then(() => { if ($('guide').textContent === '사진을 받는 중이에요…') say('화분 전체가 보이게 맞춘 뒤 영역을 확인해 주세요'); });
+}
+
+$('cWeb').onclick = () => pick('webcam');
+$('cPhone').onclick = () => pick('iphone');
+$('bLive').onclick = () => { live = !live; $('bLive').classList.toggle('on', live); if (live) { tapping = false; taps = []; $('bTap').classList.remove('on'); say(''); refresh(); draw(); } };
+$('bTap').onclick = () => {
+  stopLive(); tapping = true; taps = []; draft = null; $('bSave').disabled = true; $('bTap').classList.add('on'); say(STEPS[0]); draw();
+};
+$('view').addEventListener('click', (e) => {
+  if (!tapping || !$('photo').naturalWidth) return;
+  const r = $('overlay').getBoundingClientRect();
+  const p = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  if (p[0] < 0 || p[0] > 1 || p[1] < 0 || p[1] > 1) return;
+  taps.push(p);
+  if (taps.length < 3) { say(STEPS[taps.length]); draw(); return; }
+  const [a, b, c] = taps, cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+  const roi = [cx, cy, Math.abs(b[0] - a[0]) / 2, c[1] - cy];
+  tapping = false; taps = []; $('bTap').classList.remove('on');
+  if (roi[2] < 0.05 || roi[3] < 0.02) { say('너무 작아요. 직접 지정을 다시 눌러 주세요'); draw(); return; }
+  draft = roi; $('bSave').disabled = false; say('주황색 타원이 흙에 맞으면 저장을 눌러 주세요'); draw();
+});
+$('bAuto').onclick = async () => {
+  stopLive(); tapping = false; taps = []; say('화분을 찾는 중이에요…');
+  try {
+    const m = await api('/api/aim/measure?find=1&camera=' + camera);
+    if (m.found) { draft = m.found.roi; $('bSave').disabled = false;
+      say((m.found.clipped.length ? `화분 ${m.found.clipped.join('·')}쪽이 잘려 있어요. ` : '') + '주황색 타원이 맞으면 저장을 눌러 주세요'); }
+    else say('화분을 찾지 못했어요. 직접 지정해 주세요');
+  } catch (e) { say(e.message); }
+  draw();
+};
+$('bSave').onclick = async () => {
+  if (!draft) return;
+  $('bSave').disabled = true;
+  try {
+    status = await api('/api/aim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ camera, roi: draft.map((v) => Math.round(v * 10000) / 10000) }) });
+    draft = null; showStatus(); say('저장했어요. 몇 분 안에 기준 사진을 새로 찍어요'); draw();
+  } catch (e) { say(e.message); $('bSave').disabled = false; }
+};
+$('photo').addEventListener('load', draw);
+window.addEventListener('resize', draw);
+setInterval(() => { if (live && !document.hidden) refresh(); }, 2500);
+pick('webcam');
+</script>
+</body>
+</html>
