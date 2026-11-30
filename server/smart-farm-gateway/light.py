@@ -7,6 +7,9 @@
 - 예전 형식(on, off, days 하나)으로 저장한 예약은 시간대 하나로 읽는다.
 - 켜야 하는지 꺼야 하는지가 바뀌는 때(예약 시각, 예약 저장, 게이트웨이 시작)에만 명령을 보낸다.
   그래서 직접 바꾼 상태는 다음 예약 시각까지 그대로 둔다.
+- 켜져 있던 예약을 끄면(enabled false) 그때 한 번 플러그를 끄고, 실패하면 성공할 때까지 다시 보낸다.
+  직접 켜거나 예약을 다시 켜면 버린다. 게이트웨이를 다시 켜면 이어서 보내지 않는다.
+  꺼 둔 예약을 다시 저장하거나 게이트웨이를 켤 때는 보내지 않는다.
 - 예약 명령이 실패하면 처음 5분은 1분마다, 그 뒤로는 5분마다 다시 보내고, 5분 넘게 안 되면 알린다.
   거부하는 플러그에 계속 로그인하지 않으려는 것이다. 직접 누른 명령은 다시 보내지 않는다.
 - 플러그는 별도 프로그램(tapo_plug.py)이 다룬다. 이 파일은 계정 정보를 읽지 않는다.
@@ -169,6 +172,7 @@ class LightController:
         self.schedule = self._load()
         self.want = None          # 예약상 지금 상태 (예약을 안 쓰면 None)
         self.pending = None       # 보내야 할 예약 명령 (True 켜기, False 끄기)
+        self.turning_off = False  # 예약을 끄면서 남은 끄기 명령 (성공할 때까지 다시 보낸다)
         self.retry_at = 0.0
         self.status_at = 0.0
         self.manual = False
@@ -198,7 +202,8 @@ class LightController:
                 if want != self.want:
                     self.want, self.pending, self.manual, self.retry_at = want, want, False, 0.0
             else:
-                self.want = self.pending = None
+                self.want = None
+                self.pending = False if self.turning_off else None
                 self.manual = False
             if not self.configured:
                 return
@@ -207,8 +212,9 @@ class LightController:
                     target = self.pending
                     if self._send(target):
                         self.pending = None
-                        edge = last_edge(self.schedule, self.now(), target)
-                        self.notify("light_switch", "조명을 {} (예약 {})".format("켰어요" if target else "껐어요", edge),
+                        why = "예약 끔" if self.turning_off else "예약 " + last_edge(self.schedule, self.now(), target)
+                        self.turning_off = False
+                        self.notify("light_switch", "조명을 {} ({})".format("켰어요" if target else "껐어요", why),
                                     telegram=False)
                     else:
                         self.retry_at = self.clock() + self._retry_delay()
@@ -247,8 +253,13 @@ class LightController:
     def set_schedule(self, body):
         schedule = validate_schedule(body)
         with self.lock:
+            was_enabled = self.schedule["enabled"]
             self.schedule = schedule
             self._save()
+            if schedule["enabled"]:
+                self.turning_off = False
+            elif was_enabled:
+                self.turning_off = True       # 켜져 있던 예약을 끄면 플러그도 한 번 끈다
             self.want = self.pending = None   # 새 예약을 바로 적용한다
             self.manual = False
             self.retry_at = 0.0
@@ -261,9 +272,12 @@ class LightController:
         with self.lock:
             if not self.configured:
                 raise ValueError("플러그가 아직 연결되지 않았어요")
+            if on:
+                self.turning_off = False   # 직접 켜면, 예약을 끄며 남은 끄기 명령은 버린다
             self.tick()               # 예약 시각이 막 지났다면 먼저 반영해서, 직접 누른 값이 덮이지 않게 한다
             self.pending = None
             if self._send(on):
+                self.turning_off = False
                 self.manual = self.want is not None and on != self.want
                 self.notify("light_switch", "조명을 {} (직접)".format("켰어요" if on else "껐어요"), telegram=False)
             return self.snapshot()

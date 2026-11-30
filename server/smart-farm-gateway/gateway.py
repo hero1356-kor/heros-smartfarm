@@ -224,8 +224,10 @@ class Monitor(threading.Thread):
         self.transition("climate", not data.get("climate_ok", False),
                         "온습도 값을 받지 못하고 있어요. 온습도 보드를 확인해 주세요.", "온습도 값을 다시 받아요.")
         auto = data.get("auto") if isinstance(data.get("auto"), dict) else {}
+        self.check_soil_sensor(data)
         self.check_soil(data, auto)
         if auto:
+            self.check_daily_cap(data, auto)
             self.transition("lock", bool(auto.get("locked")),
                             "자동 급수가 멈췄어요: {}".format(auto.get("lock_reason") or "이유 없음"),
                             "자동 급수 잠김이 풀렸어요.")
@@ -259,6 +261,40 @@ class Monitor(threading.Thread):
         self.transition("soil", dry,
                         "흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
                         "흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
+
+    def check_soil_sensor(self, data):
+        """토양 센서 값이 정상 범위를 벗어나면 알린다. 그동안 보드는 급수 판단을 멈춘다.
+
+        센서 이상은 사람이 고쳐야 하므로, 게이트웨이를 켠 때 이미 이상해도 알린다. 가짜 값이면 판단하지 않는다.
+        """
+        ok = data.get("soil_ok")
+        if not isinstance(ok, bool) or data.get("soil_simulated"):
+            return
+        self.transition("soil_sensor", not ok,
+                        "토양 센서 값이 이상해요 (원시값 {}). 센서와 배선을 확인해 주세요. "
+                        "그동안 급수 판단이 멈춰요.".format(data.get("soil_raw")),
+                        "토양 센서 값이 다시 정상이에요.")
+
+    def check_daily_cap(self, data, auto):
+        """흙이 말랐는데 하루 상한 때문에 급수를 못 하는 상태에 들어가면, 하루에 한 번 알린다.
+
+        자정 직후에는 보드의 시각만 넘어가고 판단은 어제 것일 수 있어, 상태가 새로 바뀐 때만 본다.
+        """
+        state = self.states.setdefault("daily_cap", {"code": None, "day": None})
+        code = auto.get("code")
+        entered = code == "daily_cap" and state["code"] != code
+        state["code"] = code
+        today = board_day(data)
+        if not entered or state["day"] == today:
+            return
+        state["day"] = today
+        amount = "오늘 {}/{}mL".format(auto.get("daily_ml"), auto.get("daily_cap_ml"))
+        if auto.get("mode") == "dry_run":
+            # 시험 모드의 급수 판단은 기록에만 남긴다 (Telegram 안 보냄)
+            notify("daily_cap", "급수 판단: 오늘 상한에 도달했어요 (시험 모드, 펌프 안 켬). " + amount, telegram=False)
+        else:
+            notify("daily_cap", "오늘 급수 상한에 도달했는데 흙이 아직 말라 있어요 ({}). "
+                                "필요하면 직접 물을 주세요.".format(amount))
 
     def transition(self, key, bad, bad_message, ok_message):
         """상태가 DEBOUNCE번 연속으로 바뀌었을 때만 알린다."""
@@ -307,7 +343,17 @@ def adopt_alerts(states, data):
     states["water"] = {"bad": bool(data.get("water_low")), "candidate": None, "count": 0}
     states["climate"] = {"bad": not bool(data.get("climate_ok", False)), "candidate": None, "count": 0}
     states["lock"] = {"bad": bool(auto.get("locked")), "candidate": None, "count": 0}
+    code = auto.get("code")
+    states["daily_cap"] = {"code": code, "day": board_day(data) if code == "daily_cap" else None}
     return auto.get("last_water") or ""
+
+
+def board_day(data):
+    """보드가 하루 누적을 세는 날짜. 보드 시각이 없으면 서버의 오늘."""
+    stamp = data.get("time")
+    if isinstance(stamp, str) and len(stamp) >= 10:
+        return stamp[:10]
+    return datetime.now(KST).strftime("%Y-%m-%d")
 
 
 def light_loop():

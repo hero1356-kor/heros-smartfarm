@@ -215,6 +215,102 @@ class ControllerTest(unittest.TestCase):
             c.tick()
         self.assertEqual(f.calls.count("on"), 1)
 
+    ON = {"enabled": True, "on": "07:30", "off": "19:30"}
+    OFF = {"enabled": False, "on": "07:30", "off": "19:30"}
+
+    def run_minutes(self, f, c, minutes):
+        for _ in range(minutes * 4):                 # 15초씩
+            f.mono += 15
+            c.tick()
+
+    def test_disabling_schedule_turns_the_light_off_once(self):
+        f = Fake("12:00")
+        c = f.controller(self.tmp.name)
+        c.set_schedule(self.ON)
+        self.assertTrue(f.on)
+        f.calls.clear()
+        c.set_schedule(self.OFF)
+        self.assertEqual((f.calls, f.on), (["off"], False))
+        self.assertEqual(f.alerts[-1], ("light_switch", "조명을 껐어요 (예약 끔)", False))
+        self.run_minutes(f, c, 20)
+        self.assertEqual(f.calls.count("off"), 1)
+
+    def test_saving_a_disabled_schedule_leaves_a_manual_light_alone(self):
+        f = Fake("12:00")
+        c = f.controller(self.tmp.name)
+        c.set_schedule(self.OFF)                     # 처음부터 꺼 둔 예약
+        c.switch(True)
+        c.set_schedule(self.OFF)
+        self.run_minutes(f, c, 10)
+        self.assertNotIn("off", f.calls)
+        self.assertTrue(f.on)
+
+    def test_restart_with_disabled_schedule_sends_nothing(self):
+        f = Fake("12:00")
+        c = f.controller(self.tmp.name)
+        c.set_schedule(self.ON)
+        c.set_schedule(self.OFF)
+        f.on = True                                  # 그 뒤 앱에서 직접 켰다
+        f.calls.clear()
+        f.controller(self.tmp.name).tick()
+        self.assertEqual(f.calls, ["status"])
+        self.assertTrue(f.on)
+
+    def test_failed_off_after_disabling_is_retried_until_it_works(self):
+        f = Fake("12:00")
+        c = f.controller(self.tmp.name)
+        c.set_schedule(self.ON)
+        f.broken = True
+        c.set_schedule(self.OFF)
+        self.run_minutes(f, c, 10)
+        self.assertGreaterEqual(f.calls.count("off"), 5)
+        self.assertEqual(len([a for a in f.alerts if a[2]]), 1)   # 5분 넘게 안 되면 한 번 알린다
+        self.assertTrue(f.on)
+        f.broken = False
+        self.run_minutes(f, c, 6)
+        self.assertFalse(f.on)
+        sent = f.calls.count("off")
+        self.run_minutes(f, c, 20)
+        self.assertEqual(f.calls.count("off"), sent)
+
+    def test_enabling_again_cancels_the_pending_off(self):
+        f = Fake("12:00")
+        c = f.controller(self.tmp.name)
+        c.set_schedule(self.ON)
+        f.broken = True
+        c.set_schedule(self.OFF)
+        f.broken = False
+        f.calls.clear()
+        c.set_schedule(self.ON)
+        self.run_minutes(f, c, 10)
+        self.assertNotIn("off", f.calls)
+        self.assertTrue(f.on)
+
+    def test_manual_on_cancels_the_pending_off(self):
+        f = Fake("12:00")
+        c = f.controller(self.tmp.name)
+        c.set_schedule(self.ON)
+        f.broken = True
+        c.set_schedule(self.OFF)
+        f.broken = False
+        f.mono += 120                                # 다시 보낼 때가 지난 뒤에 직접 켠다
+        f.calls.clear()
+        c.switch(True)
+        self.run_minutes(f, c, 10)
+        self.assertNotIn("off", f.calls)
+        self.assertTrue(f.on)
+
+    def test_failed_manual_off_keeps_the_pending_off(self):
+        f = Fake("12:00")
+        c = f.controller(self.tmp.name)
+        c.set_schedule(self.ON)
+        f.broken = True
+        c.set_schedule(self.OFF)
+        c.switch(False)
+        f.broken = False
+        self.run_minutes(f, c, 6)
+        self.assertFalse(f.on)
+
     def test_schedule_survives_restart(self):
         f = Fake("12:00")
         f.controller(self.tmp.name).set_schedule({"enabled": True, "on": "06:00", "off": "18:00"})
