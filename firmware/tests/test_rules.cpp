@@ -82,6 +82,38 @@ int main() {
     step("한 바퀴 돌아도 60초로 셈", 1300, 0xFFFFF000u + 60000u, false);
   }
 
+  // 온습도 수신: 센서(60초 측정, 75초 지나면 새 값 없음)를 한 번 놓쳐도 끊김이 아니어야 한다
+  {
+    auto want = [&](const char *name, bool ok) {
+      std::printf("%s %s\n", ok ? "ok  " : "FAIL", name);
+      if (!ok) failures++;
+    };
+    ClimateLink c = {false, 0, 0, 0, 0};
+    want("받은 적 없으면 값 없음", !climateUsable(c, 1000, 180000));
+    climateGot(c, 1000);
+    want("받은 직후는 사용", climateUsable(c, 1000, 180000));
+    want("평소에는 60초 간격", climateWaitMs(c, 60000, 10000, 12) == 60000);
+    climateMissed(c, true);                                   // 보드는 답했지만 새 값 없음
+    want("한 번 못 받아도 마지막 값 유지", climateUsable(c, 61000, 180000));
+    want("못 받으면 10초 뒤 다시", climateWaitMs(c, 60000, 10000, 12) == 10000);
+    want("답한 경우는 주소를 버리지 않음", !climateForgetAddress(c, 3));
+    for (int i = 0; i < 4; i++) climateMissed(c, true);
+    want("답이 계속 와도 주소 유지", !climateForgetAddress(c, 3));
+    want("179.9초까지는 사용", climateUsable(c, 180900, 180000));
+    want("180초 새 값 없으면 끊김", !climateUsable(c, 181000, 180000));
+    climateGot(c, 182000);
+    want("다시 받으면 복구", climateUsable(c, 182000, 180000) && c.failStreak == 0 && c.failTotal == 5);
+    climateMissed(c, false); climateMissed(c, false);
+    want("연결 실패 두 번은 주소 유지", !climateForgetAddress(c, 3));
+    climateMissed(c, false);
+    want("연결 실패 세 번이면 다시 찾음", climateForgetAddress(c, 3));
+    for (int i = 0; i < 20; i++) climateMissed(c, false);
+    want("오래 못 받으면 60초 간격으로", climateWaitMs(c, 60000, 10000, 12) == 60000);
+    climateGot(c, 0xFFFFF000u);
+    want("시계가 한 바퀴 돌아도 나이를 셈",
+         climateUsable(c, 0xFFFFF000u + 179000u, 180000) && !climateUsable(c, 0xFFFFF000u + 180000u, 180000));
+  }
+
   std::printf("soilPercent 2800->%d 1300->%d 2050->%d 40->%d\n",
               soilPercent(s, 2800), soilPercent(s, 1300), soilPercent(s, 2050), soilPercent(s, 40));
   if (soilPercent(s, 2800) != 0 || soilPercent(s, 1300) != 100 || soilPercent(s, 2050) != 50 || soilPercent(s, 40) != -1) failures++;

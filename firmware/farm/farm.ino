@@ -33,7 +33,8 @@
  * 네트워크 (2단계):
  *   - Wi-Fi 이름과 비밀번호는 secrets.h에 적는다 (secrets.example.h를 복사해서 만든다)
  *   - 같은 Wi-Fi에서 http://smart-farm.local/api/data 로 지금 값을 JSON으로 내보낸다
- *   - 온습도는 기존 보드(climate-monitor.local)의 /api/data에서 1분마다 받는다
+ *   - 온습도는 기존 보드(climate-monitor.local)의 /api/data에서 1분마다 받는다 (보드의 측정 주기와 같다).
+ *     못 받으면 10초 뒤 다시 보고, 3분 동안 새 값이 없을 때만 끊김으로 본다
  *   - secrets.h에 OTA_PASSWORD를 적으면 다음 업로드부터 Wi-Fi로 올릴 수 있다
  *
  * LCD(1602, 4비트 연결)에는 2초마다 온습도, 밝기, 토양 %, 상태(OK, LOW 물 부족, ERR 잠김), 시각을 보여 준다.
@@ -103,7 +104,11 @@ WaterClear waterClear = {false, 0};
 // ---------- 네트워크 설정 ----------
 const char *DEVICE_NAME  = "smart-farm";        // smart-farm.local
 const char *CLIMATE_HOST = "climate-monitor";   // 온습도 보드 (climate-monitor.local)
-const unsigned long CLIMATE_INTERVAL_MS = 60000;
+const unsigned long CLIMATE_INTERVAL_MS = 60000;   // 온습도 보드가 새로 재는 주기
+const unsigned long CLIMATE_STALE_MS = 180000;     // 이 시간 동안 새 값이 없으면 끊김
+const unsigned long CLIMATE_RETRY_MS = 10000;      // 못 받으면 다시 보는 간격
+const uint32_t CLIMATE_QUICK_TRIES = 12;           // 이만큼 연달아 못 받으면 다시 평소 간격
+const uint32_t CLIMATE_FORGET_AFTER = 3;           // 연결이 이만큼 연달아 안 되면 주소를 다시 찾는다
 const unsigned long WIFI_RETRY_MS       = 30000;
 
 // ---------- 자동 급수 ----------
@@ -140,8 +145,8 @@ unsigned long lastClimate = 0;
 IPAddress climateIp;
 float climateTemp = 0;
 float climateHum = 0;
-bool climateOk = false;
-unsigned long climateAt = 0;
+ClimateLink climateLink = {false, 0, 0, 0, 0};
+char climateFail[16] = "";   // 마지막으로 못 받은 이유: not_found, http_<번호>, stale, bad_body
 
 bool otaEnabled() { return strlen(OTA_PASSWORD) > 0; }
 bool timeReady() { return time(nullptr) > 1700000000; }   // NTP로 시각을 받았는지
@@ -154,7 +159,7 @@ void formatTime(char *out, size_t n, const char *fmt) {
 }
 
 bool climateFresh() {
-  return climateOk && millis() - climateAt < 3 * CLIMATE_INTERVAL_MS;
+  return climateUsable(climateLink, millis(), CLIMATE_STALE_MS);
 }
 
 // ---------- 출력 ----------
@@ -387,10 +392,16 @@ bool jsonTrue(const String &body, const char *key) {
   return body.indexOf(String("\"") + key + "\":true") >= 0;
 }
 
+void climateFailed(const char *why, bool connected) {
+  snprintf(climateFail, sizeof(climateFail), "%s", why);
+  climateMissed(climateLink, connected);
+  if (climateForgetAddress(climateLink, CLIMATE_FORGET_AFTER)) climateIp = IPAddress();   // 주소가 바뀌었을 수 있다
+}
+
 void fetchClimate() {
   if (climateIp == IPAddress()) climateIp = MDNS.queryHost(CLIMATE_HOST, 2000);
   if (climateIp == IPAddress()) {
-    climateOk = false;
+    climateFailed("not_found", false);
     Serial.println("온습도 보드를 찾지 못했어요");
     return;
   }
@@ -398,25 +409,26 @@ void fetchClimate() {
   http.setConnectTimeout(3000);
   http.setTimeout(3000);
   if (!http.begin("http://" + climateIp.toString() + "/api/data")) {
-    climateOk = false;
+    climateFailed("bad_url", false);
     return;
   }
   int code = http.GET();
   if (code == 200) {
     String body = http.getString();
     float t, h;
-    if (jsonTrue(body, "valid") && jsonTrue(body, "fresh") &&
-        jsonNumber(body, "temperature", t) && jsonNumber(body, "humidity", h)) {
+    if (!jsonTrue(body, "valid") || !jsonTrue(body, "fresh")) {
+      climateFailed("stale", true);       // 보드는 답했지만 센서의 새 값이 아직 없다
+    } else if (jsonNumber(body, "temperature", t) && jsonNumber(body, "humidity", h)) {
       climateTemp = t;
       climateHum = h;
-      climateOk = true;
-      climateAt = millis();
+      climateGot(climateLink, millis());
     } else {
-      climateOk = false;
+      climateFailed("bad_body", true);
     }
   } else {
-    climateOk = false;
-    climateIp = IPAddress();   // 주소가 바뀌었을 수 있어 다음에 이름으로 다시 찾는다
+    char why[16];
+    snprintf(why, sizeof(why), "http_%d", code);
+    climateFailed(why, false);
   }
   http.end();
 }
@@ -638,6 +650,9 @@ void handleApiData() {
   j += ",\"temp_c\":" + (fresh ? String(climateTemp, 1) : String("null"));
   j += ",\"humidity_pct\":" + (fresh ? String(climateHum, 1) : String("null"));
   j += String(",\"climate_ok\":") + (fresh ? "true" : "false");
+  j += ",\"climate_age_s\":" + (climateLink.has ? String((millis() - climateLink.okAtMs) / 1000) : String("null"));
+  j += ",\"climate_fails\":" + String(climateLink.failTotal);
+  j += ",\"climate_last_fail\":" + (climateFail[0] ? "\"" + String(climateFail) + "\"" : String("null"));
   j += ",\"pump_today_ml\":" + String(dailyMl);
   j += ",\"auto\":" + autoJson();
   j += "}";
@@ -681,7 +696,7 @@ void networkLoop() {
     }
     web.handleClient();
     if (otaEnabled()) ArduinoOTA.handle();
-    if (millis() - lastClimate >= CLIMATE_INTERVAL_MS) {
+    if (millis() - lastClimate >= climateWaitMs(climateLink, CLIMATE_INTERVAL_MS, CLIMATE_RETRY_MS, CLIMATE_QUICK_TRIES)) {
       lastClimate = millis();
       fetchClimate();
     }
@@ -717,7 +732,7 @@ void printNet() {
     Serial.print("C ");
     Serial.print(climateHum, 1);
     Serial.print("% (");
-    Serial.print((millis() - climateAt) / 1000);
+    Serial.print((millis() - climateLink.okAtMs) / 1000);
     Serial.println("초 전)");
   } else {
     Serial.println("없음");

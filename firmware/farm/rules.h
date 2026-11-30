@@ -55,6 +55,47 @@ static inline bool nextWaterLow(bool low, WaterClear &c, int value, uint32_t now
   return false;
 }
 
+// 온습도 수신 판정. 온습도 보드는 60초마다 새로 재고, 한 번 놓치면 75초 뒤부터 다음 성공까지
+// "새 값 없음"으로 답한다. 그래서 몇 번 못 받아도 마지막 값을 쓰고, 정해 둔 시간 동안 한 번도
+// 못 받을 때만 끊김으로 본다 (기존 온습도 알림과 같은 180초).
+struct ClimateLink {
+  bool has;             // 새 값을 한 번이라도 받았는지
+  uint32_t okAtMs;      // 마지막으로 새 값을 받은 때
+  uint32_t failStreak;  // 새 값을 연달아 못 받은 횟수
+  uint32_t netStreak;   // 그중 연결 자체가 연달아 안 된 횟수
+  uint32_t failTotal;   // 부팅 후 못 받은 횟수
+};
+
+static inline void climateGot(ClimateLink &c, uint32_t nowMs) {
+  c.has = true;
+  c.okAtMs = nowMs;
+  c.failStreak = 0;
+  c.netStreak = 0;
+}
+
+// connected: 온습도 보드가 답은 했는지 (답했지만 새 값이 없는 경우)
+static inline void climateMissed(ClimateLink &c, bool connected) {
+  c.failStreak++;
+  c.failTotal++;
+  c.netStreak = connected ? 0 : c.netStreak + 1;
+}
+
+static inline bool climateUsable(const ClimateLink &c, uint32_t nowMs, uint32_t staleMs) {
+  return c.has && nowMs - c.okAtMs < staleMs;
+}
+
+// 다음에 받으러 갈 때까지의 시간. 못 받으면 잠깐 자주 다시 보고, 오래 이어지면 평소 간격으로 돌아간다
+// (이름 검색과 접속 시도는 그동안 다른 일을 멈추게 하므로)
+static inline uint32_t climateWaitMs(const ClimateLink &c, uint32_t intervalMs, uint32_t retryMs,
+                                     uint32_t quickTries) {
+  return (c.failStreak > 0 && c.failStreak <= quickTries) ? retryMs : intervalMs;
+}
+
+// 저장해 둔 주소를 버리고 이름으로 다시 찾을지
+static inline bool climateForgetAddress(const ClimateLink &c, uint32_t after) {
+  return c.netStreak >= after;
+}
+
 // 센서 값이 보정 범위 근처인지. 범위를 크게 벗어나면 빠졌거나 끊긴 것으로 본다
 static inline bool soilValid(const FarmSettings &s, int raw) {
   int lo = (s.soilWetRaw < s.soilDryRaw ? s.soilWetRaw : s.soilDryRaw) - 400;
