@@ -14,6 +14,7 @@
 """
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -46,7 +47,12 @@ def validate_roi(value):
     if not (isinstance(value, (list, tuple)) and len(value) == 4
             and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)):
         raise ValueError("영역은 숫자 4개예요")
-    cx, cy, rx, ry = (float(v) for v in value)
+    try:
+        cx, cy, rx, ry = (float(v) for v in value)
+    except OverflowError:                       # 10**400 같은 정수는 float로 바꿀 수 없다
+        raise ValueError("영역 값이 너무 커요")
+    if not all(math.isfinite(v) for v in (cx, cy, rx, ry)):
+        raise ValueError("영역은 숫자 4개예요")
     if not (0 < cx < 1 and 0 < cy < 1):
         raise ValueError("화분 가운데가 사진 안에 있어야 해요")
     if not (0.05 <= rx <= 0.6 and 0.02 <= ry <= 0.6):
@@ -129,6 +135,8 @@ class SproutWatch:
         self.label = label
         self.directory = directory
         self.path = directory / "sprout.json"
+        self.backup = directory / "sprout.json.bak"          # 저장이 성공할 때마다 같은 내용을 남긴다 (본 파일이 깨졌을 때 쓴다)
+        self.roi_file = directory / "sprout_roi.json"        # 직접 지정한 영역만 따로 남긴다 (두 기록이 모두 깨져도 살리려고)
         self.baseline = directory / "sprout_baseline.jpg"
         self.found = directory / "sprout_found.jpg"
         self.runner = runner
@@ -143,23 +151,62 @@ class SproutWatch:
                 "alerted": False, "zones": [], "streak": 0, "last": None,
                 "roi": None, "roi_source": None, "moved": 0, "needs_roi": False, "candidate_roi": None}
 
-    def _load(self):
+    def _read(self, path):
+        """state 기록이면 돌려주고, 없거나 깨졌으면 None."""
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and "streak" in data:
-                state = dict(self._empty(), **data)
-                if state.get("detected_at") and "alerted" not in data:
-                    state["alerted"] = True     # 예전 기록은 이미 알린 것으로 본다 (다시 알리지 않게)
-                return state
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            pass
-        return self._empty()
+            return None
+        if isinstance(data, dict) and "streak" in data:
+            state = dict(self._empty(), **data)
+            if state.get("detected_at") and "alerted" not in data:
+                state["alerted"] = True     # 예전 기록은 이미 알린 것으로 본다 (다시 알리지 않게)
+            return state
+        return None
+
+    def _read_roi(self):
+        """따로 남겨 둔 영역 ({"roi", "roi_source"}). 없거나 깨졌으면 None."""
+        try:
+            data = json.loads(self.roi_file.read_text(encoding="utf-8"))
+            return {"roi": validate_roi(data.get("roi")), "roi_source": str(data.get("roi_source") or "auto")}
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def _load(self):
+        state = self._read(self.path)
+        if state is not None:
+            return state
+        if self.path.is_file():             # 있는데 못 읽는 기록: 지우지 않고 옆에 남긴다
+            try:
+                self.path.replace(self.path.with_name(self.path.name + ".broken"))
+            except OSError:
+                pass
+        state = self._read(self.backup)     # 바로 전에 제대로 저장된 기록으로 되살린다 (직접 지정한 영역도 여기서 살아난다)
+        if state is not None:
+            return state
+        state = self._empty()
+        remembered = self._read_roi()
+        if remembered:
+            state.update(roi=remembered["roi"], roi_source=remembered["roi_source"])
+        if self.baseline.is_file():
+            # 기준 사진이 남아 있으면 그대로 쓴다. 지금 사진으로 새로 찍으면 이미 보이는 싹이 기준에 들어가 놓치게 된다
+            state.update(has_baseline=True, baseline_at=self._stamp(), recovered=True)
+        return state
 
     def _save(self):
         self.directory.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(self.state, ensure_ascii=False, indent=2)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, self.path)
+        backup_tmp = self.backup.with_suffix(".bak.tmp")
+        backup_tmp.write_text(text, encoding="utf-8")
+        os.replace(backup_tmp, self.backup)
+        if self.state.get("roi"):
+            roi_tmp = self.roi_file.with_suffix(".roi.tmp")
+            roi_tmp.write_text(json.dumps({"roi": self.state["roi"], "roi_source": self.state.get("roi_source")}),
+                               encoding="utf-8")
+            os.replace(roi_tmp, self.roi_file)
 
     def _stamp(self):
         return self.now().strftime("%Y-%m-%d %H:%M")
@@ -219,7 +266,8 @@ class SproutWatch:
         last["skipped"] = "카메라 위치가 달라져 확인을 멈춤"
         if self.state["moved"] < MOVED_CONFIRM:
             return
-        found = self._find(frame)
+        manual = self.state.get("roi_source") == "manual"
+        found = None if manual else self._find(frame)     # 직접 지정한 영역은 스스로 바꾸지 않는다
         if found:
             candidate = self.state.get("candidate_roi")
             if candidate and overlap(candidate, found["roi"]) >= SAME_ROI:
@@ -232,10 +280,10 @@ class SproutWatch:
             self.state["candidate_roi"] = found["roi"]
         else:
             self.state["candidate_roi"] = None
-        give_up = MOVED_GIVE_UP if self.locate else MOVED_CONFIRM
+        give_up = MOVED_GIVE_UP if (self.locate and not manual) else MOVED_CONFIRM
         if self.state["moved"] >= give_up and not self.state.get("needs_roi"):
             self.state["needs_roi"] = True
-            what = "위치가 바뀌었는데 화분을 스스로 맞추지 못했어요" if self.locate else "위치가 바뀌었어요"
+            what = "위치가 바뀌었는데 화분을 스스로 맞추지 못했어요" if (self.locate and not manual) else "위치가 바뀌었어요"
             self._tell_camera("{} {}. 조준 화면(/aim)에서 화분을 지정해 주세요. 그동안 이 카메라의 확인은 멈춰요.".format(self.camera, what))
 
     def detected(self):
@@ -256,7 +304,10 @@ class SproutWatch:
         (몇 주 사이 카메라 위치, 잎, 빛이 달라져도 비교가 맞게. 꽃은 알림 기간 전까지만 바꾼다).
         한 번 확인된 단계는 되돌리지 않는다."""
         if started_on != self.state.get("started_on"):
-            self.reset(started_on)
+            if self.state.get("recovered") and self.state.get("started_on") is None:
+                self.state.update(started_on=started_on, recovered=False)   # 깨진 기록에서 살린 기준은 새로 심은 것이 아니다
+            else:
+                self.reset(started_on)
         with self.lock:
             if self.state["detected_at"]:
                 self._alert_if_allowed(may_alert)   # 확인은 끝났고, 알림만 남은 경우
@@ -276,18 +327,14 @@ class SproutWatch:
                 last["skipped"] = "어두워서 건너뜀"
             elif baseline is None:
                 found = None if self.state.get("roi_source") == "manual" else self._find(frame)
-                if found and self.roi() and overlap(found["roi"], self.roi()) < 0.85:
-                    # 지금 영역과 많이 다르면 영역부터 바꾸고, 기준 사진은 새 영역으로 만든 다음 사진을 쓴다
-                    self._adopt(found["roi"], "auto")
-                    last["skipped"] = "화분 영역을 맞춤"
-                else:
-                    if found:
-                        self.state.update(roi=found["roi"], roi_source="auto")
-                    self.directory.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(frame, self.baseline)
-                    self.state.update(has_baseline=True, baseline_at=self._stamp(), moved=0, needs_roi=False,
-                                      candidate_roi=None)
-                    last["skipped"] = "기준 사진으로 저장"
+                if found and not (self.roi() and overlap(found["roi"], self.roi()) >= 0.85):
+                    # 찾은 자리가 지금 영역과 많이 다르면 그 자리를 쓴다. 영역은 비교할 때만 쓰이므로 이 사진이 바로 기준이 된다
+                    self.state.update(roi=found["roi"], roi_source="auto")
+                self.directory.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(frame, self.baseline)
+                self.state.update(has_baseline=True, baseline_at=self._stamp(), moved=0, needs_roi=False,
+                                  candidate_roi=None)
+                last["skipped"] = "기준 사진으로 저장"
             elif result.get("moved"):
                 self._camera_moved(frame, last)
             else:

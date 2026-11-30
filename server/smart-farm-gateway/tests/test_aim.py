@@ -195,14 +195,13 @@ class WatchMoveTest(unittest.TestCase):
         self.assertTrue(w.status()["has_baseline"])
         self.assertEqual(w.roi(), [0.5, 0.6, 0.25, 0.1])
 
-    def test_first_baseline_waits_when_found_place_differs(self):
+    def test_first_baseline_uses_the_found_place_at_once(self):
+        # 찾은 자리가 기본값과 다르면 그 자리를 쓰고, 이 사진을 바로 기준 사진으로 쓴다 (기다리면 같은 일이 반복될 수 있다)
         w = self.watch()
-        self.results += [self.result(), self.result()]
-        self.found += [self.place(0.7, 0.6), self.place(0.7, 0.6)]
+        self.results += [self.result()]
+        self.found += [self.place(0.7, 0.6)]
         w.check(self.frame, "2026-11-29")
-        self.assertEqual((w.status()["has_baseline"], w.roi()), (False, [0.7, 0.6, 0.2, 0.25]))
-        w.check(self.frame, "2026-11-29")
-        self.assertTrue(w.status()["has_baseline"])
+        self.assertEqual((w.status()["has_baseline"], w.roi()), (True, [0.7, 0.6, 0.2, 0.25]))
 
     def test_manual_area_is_not_overwritten_and_survives_new_planting(self):
         w = self.watch()
@@ -258,6 +257,112 @@ class AimTest(unittest.TestCase):
         self.assertIsNotNone(with_find["found"])
         self.assertIsNone(quick["found"])
         self.assertGreater(with_find["sharpness"], 0)
+
+
+class ReviewFixTest(unittest.TestCase):
+    """리뷰(d5331e7)에서 나온 문제 4건을 막는 시험. 수정 전에는 실패해야 한다."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.frame = self.dir / "frame.jpg"
+        self.frame.write_bytes(b"\xff\xd8 now")
+        self.results, self.found, self.told = [], [], []
+
+    def watch(self, auto=True):
+        return sprout.SproutWatch(self.dir / "w", lambda frame, base: self.results.pop(0), lambda kind, msg: None,
+                                  now=lambda: datetime(2026, 11, 30, 9, 0), default_roi=(0.4, 0.3, 0.2, 0.25),
+                                  locate=(lambda frame: self.found.pop(0)) if auto else None,
+                                  camera="위쪽 웹캠", camera_notify=self.told.append)
+
+    @staticmethod
+    def ok(moved=False):
+        return {"ok": True, "bright": 70, "hit_px": 0, "new_px": 0, "match": 0.3 if moved else 0.99,
+                "moved": moved, "blobs": []}
+
+    @staticmethod
+    def found_at(cx):
+        return {"roi": (cx, 0.5, 0.2, 0.25), "clipped": []}
+
+    def test_1_manual_area_is_not_replaced_after_a_camera_move(self):
+        w = self.watch()
+        w.set_roi([0.5, 0.6, 0.25, 0.1])
+        self.results.append(self.ok())
+        w.check(self.frame, "2026-11-29")                       # 기준 사진
+        self.results += [self.ok(True)] * 3
+        self.found += [self.found_at(0.8)] * 3                 # 자동 찾기는 다른 자리를 가리킨다
+        for _ in range(3):
+            w.check(self.frame, "2026-11-29")
+        self.assertEqual(w.roi(), [0.5, 0.6, 0.25, 0.1])
+        self.assertEqual(w.status()["roi_source"], "manual")
+        self.assertTrue(w.status()["needs_roi"])                # 대신 다시 지정해 달라고 한다
+        self.assertEqual(len(self.found), 3)                    # 직접 지정한 곳은 찾지도 않는다
+        self.assertEqual(len(self.told), 1)
+
+    def test_2_bad_camera_or_huge_numbers_are_bad_input_not_crashes(self):
+        d = self.dir / "aim"
+        watchers = [sprout.SproutWatch(d / n, None, lambda *a: None, default_roi=[0.4, 0.3, 0.2, 0.25]) for n in "ab"]
+        cam = aim.Camera("iphone", "아이폰", watchers, lambda p: True, lambda p, f: {"ok": False}, auto=False)
+        a = aim.Aim(d, [cam])
+        for body in ({"camera": ["iphone"], "roi": [0.5, 0.5, 0.2, 0.2]}, {"camera": None, "roi": [0.5, 0.5, 0.2, 0.2]},
+                     {"camera": {"x": 1}, "roi": [0.5, 0.5, 0.2, 0.2]}):
+            with self.assertRaises(ValueError, msg=repr(body)):
+                a.save(body)
+        with self.assertRaises(ValueError):
+            sprout.validate_roi([10 ** 400, 0.5, 0.2, 0.2])
+        with self.assertRaises(ValueError):
+            a.save({"camera": "iphone", "roi": [10 ** 400, 0.5, 0.2, 0.2]})
+        with self.assertRaisesRegex(ValueError, "카메라"):      # GET 응답에 그대로 보인다
+            a.status("")
+
+    def test_3_baseline_is_taken_even_when_the_found_place_keeps_jumping(self):
+        w = self.watch()
+        self.results += [self.ok()] * 6
+        self.found += [self.found_at(0.5), self.found_at(0.62)] * 3
+        for _ in range(6):
+            w.check(self.frame, "2026-11-29")
+        self.assertTrue(w.status()["has_baseline"])
+
+    def test_4_broken_state_file_keeps_the_baseline(self):
+        w = self.watch(auto=False)
+        self.results.append(self.ok())
+        w.check(self.frame, "2026-11-29")                       # 기준 사진: 원래 장면
+        base_file = self.dir / "w" / "sprout_baseline.jpg"
+        original = base_file.read_bytes()
+        (self.dir / "w" / "sprout.json").write_text('{"started_on": "2026-11-29", "streak": 2, "has_bas', encoding="utf-8")
+        again = self.watch(auto=False)
+        self.assertTrue(again.status()["has_baseline"])
+        self.frame.write_bytes(b"\xff\xd8 sprout is visible now")   # 그 뒤 찍은 사진에는 싹이 보인다
+        self.results.append(self.ok())
+        again.check(self.frame, "2026-11-29")
+        self.assertEqual(base_file.read_bytes(), original)      # 기준을 새로 찍어 싹을 기준에 넣지 않는다
+        self.assertTrue((self.dir / "w" / "sprout.json.broken").is_file())
+
+
+    def test_5_manual_area_survives_a_broken_state_file(self):
+        """리뷰 재검사 항목: 깨진 기록을 복구해도 직접 지정한 영역이 기본값으로 바뀌면 안 된다."""
+        w = self.watch()
+        w.set_roi([0.5, 0.6, 0.25, 0.1])
+        self.results.append(self.ok())
+        w.check(self.frame, "2026-11-29")                       # 직접 지정한 영역으로 기준 사진
+        (self.dir / "w" / "sprout.json").write_text('{"started_on": "2026-11-29", "stre', encoding="utf-8")
+        again = self.watch()
+        self.assertEqual(again.roi(), [0.5, 0.6, 0.25, 0.1])
+        self.assertEqual(again.status()["roi_source"], "manual")
+
+
+    def test_6_manual_area_survives_when_both_state_files_are_broken(self):
+        """리뷰 재검사 항목: 본 파일과 백업이 둘 다 깨져도 직접 지정한 영역은 남아야 한다."""
+        w = self.watch()
+        w.set_roi([0.5, 0.6, 0.25, 0.1])
+        self.results.append(self.ok())
+        w.check(self.frame, "2026-11-29")
+        (self.dir / "w" / "sprout.json").write_text('{"started_on": "2026-11-29", "stre', encoding="utf-8")
+        (self.dir / "w" / "sprout.json.bak").write_text("", encoding="utf-8")
+        again = self.watch()
+        self.assertEqual(again.roi(), [0.5, 0.6, 0.25, 0.1])
+        self.assertEqual(again.status()["roi_source"], "manual")
 
 
 if __name__ == "__main__":

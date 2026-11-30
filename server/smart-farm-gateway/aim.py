@@ -44,7 +44,7 @@ class Aim:
         self.lock = threading.Lock()          # 미리보기와 분석은 한 번에 하나만 (서버 부담을 줄인다)
 
     def camera(self, key):
-        if key not in self.cameras:
+        if not isinstance(key, str) or key not in self.cameras:     # 목록이나 빈 값이 들어와도 400으로 답한다
             raise ValueError("없는 카메라예요")
         return self.cameras[key]
 

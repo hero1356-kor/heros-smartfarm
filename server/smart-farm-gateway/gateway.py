@@ -713,8 +713,9 @@ class Handler(BaseHTTPRequestHandler):
                                     webcam=dict(WEBCAM.status(), enabled=webcam_enabled())))
             else:
                 self.send_json({"error": "없는 주소예요"}, 404)
-        except ValueError:
-            self.send_json({"error": "숫자를 확인해 주세요"}, 400)
+        except ValueError as exc:
+            message = str(exc) if re.search(r"[가-힣]", str(exc)) else "숫자를 확인해 주세요"
+            self.send_json({"error": message}, 400)
 
     def send_bytes(self, body, content_type, cache):
         self.send_response(200)
