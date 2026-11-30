@@ -2,7 +2,7 @@
 
 - 몇 분마다 카메라 사진을 받아 sprout_check.py(Pillow 필요)로 화분 안쪽의 새 초록 점을 센다.
 - 시작일 뒤 처음 받은 밝은 사진을 기준 사진으로 둔다. 그 뒤로는 기준과 비교한다 (움직임 감지처럼).
-- 새 초록 덩어리가 CONFIRM번 연속으로 보이면 "싹이 난 것 같아요"를 한 번 보내고, 그 뒤로는 검사를 멈춘다.
+- 같은 자리의 새 초록 덩어리가 CONFIRM번 연속으로 보이면 "싹이 난 것 같아요"를 한 번 보내고, 그 뒤로는 검사를 멈춘다.
   손이나 물방울처럼 잠깐 보이는 것은 연속 조건에서 걸러진다.
 - 조명이 꺼져 어두운 사진은 건너뛴다 (연속 횟수는 그대로 둔다).
 - 시작일이 바뀌거나 /api/sprout/reset 을 부르면 처음부터 다시 본다.
@@ -14,6 +14,7 @@
 """
 
 import json
+import logging
 import math
 import os
 import shutil
@@ -23,8 +24,10 @@ import time
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
+log = logging.getLogger("farm")
 CONFIRM = 3            # 연속 몇 번 보여야 알리는지
 BRIGHT_MIN = 40        # 화분 영역 평균 밝기가 이보다 낮으면 조명이 꺼진 것으로 보고 건너뛴다
+NEAR = 0.012           # 두 상자가 이 여유(사진 크기 비율) 안에서 닿으면 같은 자리 (조금 흔들리거나 자란 것)
 STACK_FRAMES = 8       # 웹캠: 합칠 사진 수
 STACK_MIN_FRAMES = 6   # 서로 다른 사진이 이만큼은 모여야 합친다 (적으면 노이즈가 남는다)
 STACK_PAUSE = 1.5      # 사진 사이 간격(초)
@@ -67,6 +70,11 @@ def overlap(a, b):
     inner = max(0.0, min(ax1, bx1) - max(ax0, bx0)) * max(0.0, min(ay1, by1) - max(ay0, by0))
     union = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - inner
     return inner / union if union > 0 else 0.0
+
+
+def same_spot(a, b, margin=NEAR):
+    """두 상자(x0, y0, x1, y1 비율)가 같은 자리인지."""
+    return a[0] - margin <= b[2] and b[0] - margin <= a[2] and a[1] - margin <= b[3] and b[1] - margin <= a[3]
 
 
 def check_runner(python, script, extra_env, timeout=60, extra_args=()):
@@ -124,9 +132,11 @@ class SproutWatch:
     """움직임 감지식 확인 한 종류(싹 또는 꽃). kind는 알림 종류, label은 알림 문장의 앞부분이다."""
 
     def __init__(self, directory, runner, notify, now=None, kind="sprout", label="싹이 난 것 같아요",
-                 default_roi=None, locate=None, camera=None, camera_notify=None):
+                 default_roi=None, locate=None, camera=None, camera_notify=None, collect=None):
         """default_roi: 지정하거나 찾은 영역이 없을 때 쓰는 흙 타원. locate(frame): 화분을 스스로 찾는 함수(없으면 직접 지정만).
-        camera: 알림에 쓰는 카메라 이름. camera_notify(message): 카메라 위치 알림 (없으면 조용히 기록만)."""
+        camera: 알림에 쓰는 카메라 이름. camera_notify(message): 카메라 위치 알림 (없으면 조용히 기록만).
+        collect(frame, result, streak): 후보가 보인 사진을 학습 자료로 모은다. 실패해도 확인에는 영향이 없다."""
+        self.collect = collect
         self.default_roi = list(default_roi) if default_roi else None
         self.locate = locate
         self.camera = camera or "카메라"
@@ -148,7 +158,7 @@ class SproutWatch:
     @staticmethod
     def _empty(started_on=None):
         return {"started_on": started_on, "has_baseline": False, "baseline_at": None, "detected_at": None,
-                "alerted": False, "zones": [], "streak": 0, "last": None,
+                "alerted": False, "zones": [], "streak": 0, "track": [], "last": None,
                 "roi": None, "roi_source": None, "moved": 0, "needs_roi": False, "candidate_roi": None}
 
     def _read(self, path):
@@ -235,7 +245,7 @@ class SproutWatch:
             return self.status()
 
     def _adopt(self, roi, source):
-        self.state.update(roi=roi, roi_source=source, has_baseline=False, baseline_at=None, streak=0,
+        self.state.update(roi=roi, roi_source=source, has_baseline=False, baseline_at=None, streak=0, track=[],
                           moved=0, needs_roi=False, candidate_roi=None)
 
     def unsettled(self):
@@ -261,7 +271,7 @@ class SproutWatch:
 
     def _camera_moved(self, frame, last):
         """기준과 다른 장면. 감지를 멈추고, 같은 자리가 두 번 보이면 영역을 다시 맞춘다."""
-        self.state["streak"] = 0
+        self.state["streak"], self.state["track"] = 0, []
         self.state["moved"] = self.state.get("moved", 0) + 1
         last["skipped"] = "카메라 위치가 달라져 확인을 멈춤"
         if self.state["moved"] < MOVED_CONFIRM:
@@ -340,7 +350,9 @@ class SproutWatch:
             else:
                 self.state.update(moved=0, needs_roi=False, candidate_roi=None)
                 blobs = result.get("blobs") or []
-                self.state["streak"] = self.state["streak"] + 1 if blobs else 0
+                counted = self._count(blobs)
+                if blobs:
+                    self._collect(frame, result)
                 age = self._baseline_age_hours()
                 if refresh_hours and not blobs and (age is None or age >= refresh_hours):
                     shutil.copyfile(frame, self.baseline)
@@ -348,7 +360,7 @@ class SproutWatch:
                     last["refreshed"] = "기준 사진을 새로 바꿈"
                 if self.state["streak"] >= CONFIRM:
                     zones = []
-                    for blob in blobs:
+                    for blob in counted:
                         if blob.get("zone") not in zones:
                             zones.append(blob.get("zone"))
                     self.state["detected_at"] = self._stamp()
@@ -358,6 +370,32 @@ class SproutWatch:
             self.state["last"] = last
             self._save()
             return self.status()
+
+    def _count(self, blobs):
+        """연속 횟수를 센다. 같은 자리에서 이어질 때만 늘고, 다른 자리로 옮겨 가면 1부터 다시 센다.
+        돌려주는 값은 이어지고 있는 덩어리들. (자리 정보가 없는 결과는 예전처럼 있기만 하면 센다)"""
+        if not blobs:
+            self.state["streak"], self.state["track"] = 0, []
+            return []
+        placed = [blob for blob in blobs if blob.get("at")]
+        previous = self.state.get("track") or []
+        if placed and previous:
+            kept = [blob for blob in placed if any(same_spot(blob["at"], spot) for spot in previous)]
+            counted = kept or placed
+            self.state["streak"] = self.state["streak"] + 1 if kept else 1
+        else:
+            counted = blobs
+            self.state["streak"] += 1
+        self.state["track"] = [blob["at"] for blob in counted if blob.get("at")]
+        return counted
+
+    def _collect(self, frame, result):
+        if not self.collect:
+            return
+        try:
+            self.collect(frame, result, self.state["streak"])
+        except Exception:                       # 자료 수집이 실패해도 확인과 알림은 계속한다
+            log.exception("학습 자료 저장 실패")
 
     def _alert_if_allowed(self, may_alert):
         if self.state.get("alerted") or not may_alert:

@@ -52,6 +52,15 @@ class CheckTest(unittest.TestCase):
         self.assertEqual((result["hit_px"], result["new_px"], result["blobs"]), (0, 0, []))
         self.assertGreater(result["bright"], 40)
 
+    def test_blob_box_covers_the_sprout(self):
+        result = sprout_check.analyse(pot_photo([(505, 1356, 14, LEAF)]), pot_photo(), self.roi)
+        blob = result["blobs"][0]
+        x0, y0, x1, y1 = blob["box"]
+        for got, want in ((x0, 491), (y0, 1342), (x1, 519), (y1, 1370)):
+            self.assertLessEqual(abs(got - want), 6, blob)
+        self.assertEqual(blob["at"], [round(x0 / SIZE[0], 4), round(y0 / SIZE[1], 4),
+                                      round(x1 / SIZE[0], 4), round(y1 / SIZE[1], 4)])
+
     def test_new_sprout_found_with_zone(self):
         result = sprout_check.analyse(pot_photo([(505, 1355, 9, LEAF)]), pot_photo(), self.roi)
         self.assertEqual(len(result["blobs"]), 1)
@@ -306,6 +315,76 @@ class WatchTest(unittest.TestCase):
         self.assertFalse(w.detected())
         self.assertEqual(w.status()["started_on"], "2026-12-10")
         self.assertTrue(w.status()["has_baseline"])             # 새 기준 사진을 다시 잡았다
+
+
+class SameSpotTest(unittest.TestCase):
+    """같은 자리에서 이어질 때만 연속으로 센다. 후보가 있는 사진은 수집 함수에 넘긴다."""
+    A = (0.400, 0.700, 0.420, 0.710)
+    A2 = (0.406, 0.702, 0.428, 0.713)          # 조금 움직이고 자란 같은 자리
+    B = (0.600, 0.740, 0.620, 0.750)
+    C = (0.300, 0.660, 0.320, 0.670)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.frame = self.dir / "frame.jpg"
+        self.frame.write_bytes(b"\xff\xd8 fake")
+        self.sent, self.results = [], []
+
+    def watch(self, **options):
+        return sprout.SproutWatch(self.dir / "w", lambda frame, base: self.results.pop(0),
+                                  lambda kind, msg: self.sent.append(msg), now=lambda: datetime(2026, 12, 6, 9, 0),
+                                  **options)
+
+    @staticmethod
+    def at(*spots):
+        blobs = []
+        for spot in spots:
+            place, zone = spot if len(spot) == 2 else (spot, "중앙")
+            blobs.append({"px": 10, "zone": zone, "box": [0, 0, 1, 1], "at": list(place)})
+        return {"ok": True, "bright": 70, "hit_px": 10 * len(blobs), "new_px": 10 * len(blobs), "blobs": blobs}
+
+    def feed(self, watch, *results):
+        self.results = [self.at()] + list(results)              # 첫 사진은 기준 사진
+        for _ in range(len(results) + 1):
+            watch.check(self.frame, "2026-11-29")
+        return watch.status()
+
+    def test_same_place_three_times_alerts(self):
+        state = self.feed(self.watch(), self.at(self.A), self.at(self.A2), self.at(self.A))
+        self.assertTrue(state["detected_at"])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_jumping_places_do_not_alert(self):
+        state = self.feed(self.watch(), self.at(self.A), self.at(self.B), self.at(self.C), self.at(self.A))
+        self.assertIsNone(state["detected_at"])
+        self.assertEqual((state["streak"], self.sent), (1, []))
+
+    def test_persistent_spot_among_noise_alerts_with_its_zone_only(self):
+        state = self.feed(self.watch(),
+                          self.at((self.A, "중앙"), (self.B, "오른쪽 아래")),
+                          self.at((self.A2, "중앙"), (self.C, "왼쪽 위")),
+                          self.at((self.A, "중앙")))
+        self.assertEqual(state["zones"], ["중앙"])
+
+    def test_empty_check_restarts_the_count(self):
+        state = self.feed(self.watch(), self.at(self.A), self.at(self.A), self.at(), self.at(self.A))
+        self.assertIsNone(state["detected_at"])
+        self.assertEqual(state["streak"], 1)
+
+    def test_collect_gets_only_photos_with_candidates(self):
+        got = []
+        self.feed(self.watch(collect=lambda frame, result, streak: got.append((len(result["blobs"]), streak))),
+                  self.at(), self.at(self.A), self.at(self.B))
+        self.assertEqual(got, [(1, 1), (1, 1)])
+
+    def test_broken_collector_never_stops_detection(self):
+        def broken(*_):
+            raise OSError("disk full")
+        state = self.feed(self.watch(collect=broken), self.at(self.A), self.at(self.A), self.at(self.A))
+        self.assertTrue(state["detected_at"])
+        self.assertEqual(len(self.sent), 1)
 
 
 if __name__ == "__main__":

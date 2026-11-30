@@ -16,6 +16,7 @@
 import json
 import logging
 import os
+import queue
 import re
 import signal
 import sqlite3
@@ -37,6 +38,7 @@ from sprout import (SproutWatch, check_runner, collect_frames, observed_stage, r
                     stack_runner)
 from sprout_check import DEFAULT_ROI, parse_roi  # noqa: E402
 from aim import Aim, Camera, locate_runner  # noqa: E402
+from dataset import Dataset  # noqa: E402
 from bloom import BloomAlarm, expected_date, flower_window_open  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
@@ -90,6 +92,8 @@ WEBCAM_BLOB_MIN = ENV.get("FARM_WEBCAM_BLOB_MIN", "8")       # 싹으로 칠 최
 WEBCAM_BLOB_RATIO = "0.0003"                                 # 흙 영역 점 수 대비 (11/30 위치에서 12점. 9점이면 빛 변화에 오탐)
 IPHONE_BLOB_RATIO = "0.00027"
 SETTLING_SECONDS = 60                                        # 카메라 영역이나 기준 사진을 맞추는 동안의 확인 간격
+# 학습 자료 수집 (state/dataset). 감지·알림과 무관하며 0이면 끈다
+DATASET_ENABLED = ENV.get("FARM_DATASET", "1") != "0"
 # 꽃 확인: 몇 분마다 사진을 보고 붉은 꽃을 찾는다. 0이면 끈다. 알림은 예상일 2주 전부터만 보낸다
 FLOWER_MINUTES = int(ENV.get("FARM_FLOWER_MINUTES", "10") or "0")
 # Pillow가 있는 파이썬 (예: 다른 프로젝트 venv의 bin/python). 비우면 게이트웨이와 같은 파이썬
@@ -331,6 +335,8 @@ SPROUT = None
 WEBCAM = None
 WEBCAM_STACK = None
 AIM = None
+DATASET = None
+DATASET_QUEUE = queue.Queue()
 SPROUT_WAKE = threading.Event()
 WEBCAM_WAKE = threading.Event()
 BLOOM = None
@@ -487,6 +493,7 @@ def timelapse_loop():
                 saved = TIMELAPSE.save(jpeg) if jpeg else None
                 if saved:
                     log.info("타임랩스 저장 %s (%d바이트)", saved.name, saved.stat().st_size)
+                    collect_slot("iphone", saved)
                     announced = None
                 elif announced != slot:
                     announced = slot
@@ -500,6 +507,7 @@ def timelapse_loop():
                 saved = WEBCAM_TIMELAPSE.save(jpeg) if jpeg else None
                 if saved:
                     log.info("웹캠 타임랩스 저장 %s (%d바이트)", saved.name, saved.stat().st_size)
+                    collect_slot("webcam", saved)
                     webcam_announced = None
                 elif webcam_announced != slot:
                     webcam_announced = slot
@@ -507,6 +515,65 @@ def timelapse_loop():
         except Exception:
             log.exception("웹캠 타임랩스 저장 실패")
         stop_event.wait(TIMELAPSE_TICK_SECONDS)
+
+
+def dataset_context(camera):
+    """자료 한 줄에 함께 적는 그때의 상태."""
+    watcher = WEBCAM if camera == "webcam" else SPROUT
+    state = watcher.status() if watcher else {}
+    data = (MONITOR.latest if MONITOR else None) or {}
+    return {"roi": watcher.roi() if watcher else None, "roi_source": state.get("roi_source") or "default",
+            "baseline_at": state.get("baseline_at"), "moved": state.get("moved", 0),
+            "detected_at": state.get("detected_at"), "soil_raw": data.get("soil_raw"),
+            "soil_pct": data.get("soil_pct"), "light_raw": data.get("light_raw")}
+
+
+def collect_slot(camera, saved):
+    """타임랩스 한 장이 저장되면 학습 자료 목록에 적는다. 웹캠은 합친 사진도 만들게 맡긴다."""
+    if DATASET is None:
+        return
+    try:
+        DATASET.reference(camera, "full", saved, dataset_context(camera))
+        if camera == "webcam" and WEBCAM_STACK:
+            DATASET_QUEUE.put(camera)
+    except Exception:
+        log.exception("학습 자료 목록 저장 실패")
+
+
+def collect_webcam_stack():
+    """감지와 같은 방식으로 합친 웹캠 사진 한 장. 감지가 끝난 뒤(싹 확인 뒤)에도 계속 모은다."""
+    directory = DATASET.directory / "work"
+    frames = collect_frames(fetch_webcam_jpeg, directory, wait=stop_event.wait)
+    if not frames:
+        return None
+    out = directory / "stack.jpg"
+    if not WEBCAM_STACK(frames, out).get("ok"):
+        return None
+    return DATASET.save("webcam", "stack", out, dataset_context("webcam"))
+
+
+def dataset_loop():
+    """합친 사진은 여러 장을 받아야 해서(약 12초) 타임랩스와 감지를 막지 않게 따로 만든다."""
+    while not stop_event.is_set():
+        try:
+            DATASET_QUEUE.get(timeout=1)
+        except queue.Empty:
+            continue
+        try:
+            collect_webcam_stack()
+        except Exception:
+            log.exception("웹캠 학습 자료 저장 실패")
+
+
+def candidate_collector(camera, watch):
+    """감지기가 후보를 본 사진을 그 위치와 함께 모은다. watch: sprout 또는 flower."""
+    def collect(frame, result, streak):
+        if DATASET is None:
+            return
+        meta = dataset_context(camera)
+        meta.update(watch=watch, streak=streak, shift=result.get("shift"), blobs=result.get("blobs"))
+        DATASET.save(camera, "cand", frame, meta)
+    return collect
 
 
 def fetch_fresh_jpeg():
@@ -885,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUT, WEBCAM, WEBCAM_STACK, BLOOM, FLOWER, AIM
+    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUT, WEBCAM, WEBCAM_STACK, BLOOM, FLOWER, AIM, DATASET
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     DB = db_connect()
     MONITOR = Monitor()
@@ -893,6 +960,9 @@ def main():
     plug_env = {k: ENV[k] for k in ("FARM_TAPO_HOST", "FARM_TAPO_ENV", "FARM_TAPO_MODEL") if k in ENV}
     LIGHT = LightController(LIGHT_PATH, command_runner(PLUG_PYTHON, PLUG_SCRIPT, plug_env), notify, configured=bool(TAPO_HOST))
     threading.Thread(target=light_loop, name="farm-light", daemon=True).start()
+    if DATASET_ENABLED:
+        DATASET = Dataset(STATE_DIR / "dataset", HERE)
+        threading.Thread(target=dataset_loop, name="farm-dataset", daemon=True).start()
     TIMELAPSE = Saver(TIMELAPSE_DIR, TIMELAPSE_MINUTES)
     WEBCAM_TIMELAPSE = Saver(WEBCAM_TIMELAPSE_DIR, TIMELAPSE_MINUTES)
     threading.Thread(target=timelapse_loop, name="farm-timelapse", daemon=True).start()
@@ -903,7 +973,8 @@ def main():
         return {"FARM_SPROUT_ROI": roi_text(SPROUT.roi()), "FARM_GREEN_BLOB_RATIO": IPHONE_BLOB_RATIO}
 
     SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, script, phone_env), notify,
-                         default_roi=phone_roi, camera="아이폰 카메라", camera_notify=camera_alert)
+                         default_roi=phone_roi, camera="아이폰 카메라", camera_notify=camera_alert,
+                         collect=candidate_collector("iphone", "sprout"))
 
     def webcam_env():
         return {"FARM_SPROUT_ROI": roi_text(WEBCAM.roi()), "FARM_GREEN_BLOB_MIN": WEBCAM_BLOB_MIN,
@@ -917,7 +988,7 @@ def main():
     WEBCAM = SproutWatch(STATE_DIR / "sprout_cam", check_runner(IMAGE_PYTHON, script, webcam_env), notify,
                          label="위쪽 웹캠에 싹이 난 것 같아 보여요", default_roi=parse_roi(WEBCAM_ROI),
                          locate=None if WEBCAM_ROI_FIXED else webcam_locate, camera="위쪽 웹캠",
-                         camera_notify=camera_alert)
+                         camera_notify=camera_alert, collect=candidate_collector("webcam", "sprout"))
     WEBCAM_STACK = stack_runner(IMAGE_PYTHON, script, webcam_env)
 
     def flower_env():
@@ -929,6 +1000,7 @@ def main():
 
     FLOWER = SproutWatch(STATE_DIR / "flower", check_runner(IMAGE_PYTHON, script, flower_env, extra_args=("--red",)),
                          notify, kind="flower", label="꽃이 핀 것 같아요", default_roi=phone_roi, camera="아이폰 카메라",
+                         collect=candidate_collector("iphone", "flower"),
                          # 싹 확인이 끝나기 전에는 싹 감지기가 위치 알림을 보내므로 겹치지 않게 조용히 있는다
                          camera_notify=lambda message: camera_alert(message) if SPROUT.detected() else None)
 

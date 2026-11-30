@@ -284,7 +284,12 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None):
             continue
         u = sum(now[p][2] for p in group) / len(group)
         v = sum(now[p][3] for p in group) / len(group)
-        found.append({"px": len(group), "zone": zone_name(u, v)})
+        # box: 지금 사진의 상자(px). at: 기준 사진에 맞춘 상자(사진 크기 비율). 같은 자리인지 비교하고 자료를 자를 때 쓴다
+        xs, ys = [p[0] for p in group], [p[1] for p in group]
+        box = [min(xs) * SCALE, min(ys) * SCALE, (max(xs) + 1) * SCALE, (max(ys) + 1) * SCALE]
+        at = [round((box[0] - shift_x) / width, 4), round((box[1] - shift_y) / height, 4),
+              round((box[2] - shift_x) / width, 4), round((box[3] - shift_y) / height, 4)]
+        found.append({"px": len(group), "zone": zone_name(u, v), "box": box, "at": at})
     found.sort(key=lambda b: -b["px"])
     return {
         "ok": True,
