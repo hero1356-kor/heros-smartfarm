@@ -161,20 +161,65 @@ def store_event(ts, kind, message):
 
 
 # ---------- 알림 ----------
-def notify(kind, message, telegram=True):
+TG_CAPTION_MAX = 1024  # 사진 설명 글자 한도 (사진 크기는 is_jpeg가 6MB로 막아 텔레그램 한도 10MB 안쪽)
+
+
+def notify(kind, message, telegram=True, photo=None):
+    """기록하고 텔레그램으로 알린다. photo(사진 경로)를 주면 사진에 글을 붙여 보내고,
+    사진을 못 보내면 글만 보낸다 (알림은 빠지지 않게)."""
     ts = int(time.time())
     log.info("알림 [%s] %s", kind, message)
     store_event(ts, kind, message)
     if not (telegram and TG_TOKEN and TG_CHAT):
         return
-    body = urllib.parse.urlencode({"chat_id": TG_CHAT, "text": "[Hero's SmartFarm] " + message}).encode()
+    text = "[Hero's SmartFarm] " + message
+    if photo is not None and telegram_photo(photo, text):
+        return
+    telegram_text(text)
+
+
+def telegram_text(text):
+    body = urllib.parse.urlencode({"chat_id": TG_CHAT, "text": text}).encode()
     request = urllib.request.Request(
         "https://api.telegram.org/bot" + TG_TOKEN + "/sendMessage", data=body, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             response.read()
-    except Exception as exc:  # 알림이 실패해도 기록은 계속한다
+    except Exception as exc:  # 알림이 실패해도 기록은 계속한다 (주소에 토큰이 있어 예외 종류만 남긴다)
         log.warning("Telegram 전송 실패: %s", exc.__class__.__name__)
+
+
+def telegram_photo(path, caption):
+    """사진 한 장을 글과 함께 보낸다. 보냈으면 True. 사진이 없거나 JPEG가 아니거나 보내지 못하면 False."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return False
+    if not is_jpeg(data):
+        return False
+    boundary = "farm" + os.urandom(12).hex()
+    head = ""
+    for name, value in (("chat_id", TG_CHAT), ("caption", caption[:TG_CAPTION_MAX])):
+        head += '--{}\r\nContent-Disposition: form-data; name="{}"\r\n\r\n{}\r\n'.format(boundary, name, value)
+    head += ('--{}\r\nContent-Disposition: form-data; name="photo"; filename="farm.jpg"\r\n'
+             'Content-Type: image/jpeg\r\n\r\n').format(boundary)
+    body = head.encode("utf-8") + data + "\r\n--{}--\r\n".format(boundary).encode()
+    request = urllib.request.Request(
+        "https://api.telegram.org/bot" + TG_TOKEN + "/sendPhoto", data=body, method="POST",
+        headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8") or "{}").get("ok") is True
+    except Exception as exc:  # 사진을 못 보내면 글로 다시 보낸다
+        log.warning("Telegram 사진 전송 실패: %s", exc.__class__.__name__)
+        return False
+
+
+def photo_alert(photo_of):
+    """감시기의 알림(kind, message)에 그때의 사진을 붙인다. photo_of(): 붙일 사진 경로."""
+    def send(kind, message):
+        notify(kind, message, photo=photo_of())
+    return send
 
 
 # ---------- 감시 ----------
@@ -666,8 +711,11 @@ def iphone_preview(path):
     return True
 
 
-def camera_alert(message):
-    notify("camera", message)
+def camera_alert(photo_of=None):
+    """카메라 위치 알림. photo_of(): 그 카메라가 방금 찍은 사진 경로 (위치가 어떻게 바뀌었는지 보이게)."""
+    def send(message):
+        notify("camera", message, photo=photo_of() if photo_of else None)
+    return send
 
 
 def webcam_enabled():
@@ -972,8 +1020,10 @@ def main():
     def phone_env():
         return {"FARM_SPROUT_ROI": roi_text(SPROUT.roi()), "FARM_GREEN_BLOB_RATIO": IPHONE_BLOB_RATIO}
 
-    SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, script, phone_env), notify,
-                         default_roi=phone_roi, camera="아이폰 카메라", camera_notify=camera_alert,
+    # 싹·꽃 알림에는 알린 때의 사진(sprout_found.jpg)을, 카메라 위치 알림에는 방금 찍은 사진(sprout_last.jpg)을 붙인다
+    SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, script, phone_env), photo_alert(lambda: SPROUT.found),
+                         default_roi=phone_roi, camera="아이폰 카메라",
+                         camera_notify=camera_alert(lambda: STATE_DIR / "sprout_last.jpg"),
                          collect=candidate_collector("iphone", "sprout"))
 
     def webcam_env():
@@ -985,10 +1035,12 @@ def main():
     def webcam_locate(frame):
         return measure(frame).get("found")
 
-    WEBCAM = SproutWatch(STATE_DIR / "sprout_cam", check_runner(IMAGE_PYTHON, script, webcam_env), notify,
+    WEBCAM = SproutWatch(STATE_DIR / "sprout_cam", check_runner(IMAGE_PYTHON, script, webcam_env),
+                         photo_alert(lambda: WEBCAM.found),
                          label="위쪽 웹캠에 싹이 난 것 같아 보여요", default_roi=parse_roi(WEBCAM_ROI),
                          locate=None if WEBCAM_ROI_FIXED else webcam_locate, camera="위쪽 웹캠",
-                         camera_notify=camera_alert, collect=candidate_collector("webcam", "sprout"))
+                         camera_notify=camera_alert(lambda: STATE_DIR / "sprout_cam" / "sprout_last.jpg"),
+                         collect=candidate_collector("webcam", "sprout"))
     WEBCAM_STACK = stack_runner(IMAGE_PYTHON, script, webcam_env)
 
     def flower_env():
@@ -999,7 +1051,7 @@ def main():
         return env
 
     FLOWER = SproutWatch(STATE_DIR / "flower", check_runner(IMAGE_PYTHON, script, flower_env, extra_args=("--red",)),
-                         notify, kind="flower", label="꽃이 핀 것 같아요", default_roi=phone_roi, camera="아이폰 카메라",
+                         photo_alert(lambda: FLOWER.found), kind="flower", label="꽃이 핀 것 같아요", default_roi=phone_roi, camera="아이폰 카메라",
                          collect=candidate_collector("iphone", "flower"),
                          # 카메라 위치 알림은 싹 감지기가 맡는다 (같은 카메라를 두 감지기가 보니 같은 알림이 두 번 나가지 않게)
                          camera_notify=None)
