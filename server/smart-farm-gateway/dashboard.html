@@ -156,6 +156,7 @@
     background: var(--line); border: 1px solid var(--line); border-radius: var(--r-group); overflow: hidden; }
   .stats .stat:nth-child(-n+3) { grid-column: span 2; }
   .stats .stat:nth-child(n+4) { grid-column: span 3; }
+  .stats.six .stat:nth-child(n+4) { grid-column: span 2; }   /* 바질 카드가 켜지면 3칸씩 두 줄 */
   .stats .auto { grid-column: 1 / -1; margin: 0; }
   .stat { background: var(--raised); padding: var(--s2) var(--s3); min-width: 0; }
   .stat .k { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; gap: var(--s2); }
@@ -328,7 +329,7 @@
     .plant-top { grid-area: top; min-width: 0; }
     .media { grid-area: photo; width: 100%; align-self: stretch; aspect-ratio: auto; min-height: 232px; }
     .stats { grid-area: readings; grid-template-columns: 1fr; align-content: stretch; }
-    .stats .stat, .stats .stat:nth-child(-n+3), .stats .stat:nth-child(n+4), .stats .auto { grid-column: 1 / -1; }
+    .stats .stat, .stats .stat:nth-child(-n+3), .stats .stat:nth-child(n+4), .stats.six .stat:nth-child(n+4), .stats .auto { grid-column: 1 / -1; }
     .now-head, .eyebrow { display: none; }
     .info h2 { font-size: var(--fs-lg); }
     .dday { margin: var(--s1) 0 var(--s1); }
@@ -433,7 +434,8 @@
       <div class="stats">
         <div class="stat" style="--accent: var(--clay)"><div class="k">기온</div><div class="v" id="sTemp">-</div><div class="j" id="jTemp"></div></div>
         <div class="stat" style="--accent: var(--sky)"><div class="k">공기 중 습도</div><div class="v" id="sHum">-</div><div class="j" id="jHum"></div></div>
-        <div class="stat" style="--accent: var(--soil)"><div class="k">토양 수분 <span id="kSoil"></span></div><div class="v" id="sSoil">-</div><div class="j" id="jSoil"></div></div>
+        <div class="stat" style="--accent: var(--soil)"><div class="k">봉선화 토양 수분 <span id="kSoil"></span></div><div class="v" id="sSoil">-</div><div class="j" id="jSoil"></div></div>
+        <div class="stat" id="statSoil2" style="--accent: var(--soil)" hidden><div class="k">바질 토양 수분 <span id="kSoil2"></span></div><div class="v" id="sSoil2">-</div><div class="j" id="jSoil2"></div></div>
         <div class="stat" style="--accent: var(--amber)"><div class="k">빛 <span>0~4095</span></div><div class="v" id="sLight">-</div><div class="j" id="jLight"></div></div>
         <div class="stat" style="--accent: var(--sage)"><div class="k">물통 <span id="kWater"></span></div><div class="v" id="sWater">-</div><div class="j" id="jWater"></div></div>
         <div class="auto" id="autoBox" hidden>
@@ -491,7 +493,8 @@
   <div class="charts">
     <div class="card" style="--c: var(--clay)"><h3><span><i class="sw"></i>기온</span><span class="r">°C</span></h3><div id="cTemp"></div></div>
     <div class="card" style="--c: var(--sky)"><h3><span><i class="sw"></i>공기 중 습도</span><span class="r">상대습도 %</span></h3><div id="cHum"></div></div>
-    <div class="card" style="--c: var(--soil)"><h3><span><i class="sw"></i>토양 수분</span><span class="r">흙 속 물기 %, 점선 아래면 급수</span></h3><div id="cSoil"></div></div>
+    <div class="card" style="--c: var(--soil)"><h3><span><i class="sw"></i>봉선화 토양 수분</span><span class="r">흙 속 물기 %, 점선 아래면 급수</span></h3><div id="cSoil"></div></div>
+    <div class="card" id="cardSoil2" style="--c: var(--soil)" hidden><h3><span><i class="sw"></i>바질 토양 수분</span><span class="r">흙 속 물기 %, 점선 아래면 말랐다고 알림</span></h3><div id="cSoil2"></div></div>
     <div class="card" style="--c: var(--amber)"><h3><span><i class="sw"></i>빛</span><span class="r">조명이 켜지면 올라가요</span></h3><div id="cLight"></div></div>
     <div class="card" style="--c: var(--sage)"><h3><span><i class="sw"></i>물통</span><span class="r">점선 아래면 물 부족</span></h3><div id="cWater"></div></div>
   </div>
@@ -759,6 +762,21 @@
       const dry = dryBelow !== null && d.soil_pct < dryBelow;
       const text = dryBelow === null ? '' : dry ? `흙이 말랐어요 (${dryBelow}% 아래)` : `촉촉해요 (${dryBelow}% 이상)`;
       judge('jSoil', d.soil_simulated ? '시험용 가짜 값' : text, d.soil_simulated || !text ? '' : dry ? 'off' : 'ok');
+    }
+    // 바질(두 번째 화분): 예전 펌웨어는 soil2 값이 없으므로 그때는 카드를 숨긴다
+    const hasSoil2 = has(d.soil2_raw);
+    $('statSoil2').hidden = !hasSoil2;
+    $('statSoil2').parentElement.classList.toggle('six', hasSoil2);
+    if (hasSoil2) {
+      setValue('sSoil2', d.soil2_ok ? d.soil2_pct : null, 0, '%');
+      $('kSoil2').textContent = '센서 값 ' + d.soil2_raw;
+      if (!d.soil2_ok) judge('jSoil2', '센서 값이 보정 범위를 벗어났어요 (선을 확인해 주세요)');
+      else {
+        const dryBelow2 = d.auto && has(d.auto.dry_below_pct) ? d.auto.dry_below_pct : null;
+        const dry2 = dryBelow2 !== null && d.soil2_pct < dryBelow2;
+        const text2 = dryBelow2 === null ? '' : dry2 ? `흙이 말랐어요 (${dryBelow2}% 아래)` : `촉촉해요 (${dryBelow2}% 이상)`;
+        judge('jSoil2', text2, !text2 ? '' : dry2 ? 'off' : 'ok');
+      }
     }
     const lit = lightHoursToday();
     if (has(lit) && p.lightHours) {
@@ -1299,6 +1317,15 @@
       series: [Object.assign({ points: seriesPoints(rows, 'soil_pct'), color: c('--soil') }, percent)],
       line: Number.isFinite(dryLine) ? { value: dryLine, side: 'left', color: c('--soil') } : null,
     });
+    const hasSoil2Rows = rows.some((r) => has(r.soil2_pct));
+    $('cardSoil2').hidden = !hasSoil2Rows;
+    if (hasSoil2Rows) {
+      paintChart($('cSoil2'), {
+        label: '바질 토양 수분', ink: ink,
+        series: [Object.assign({ points: seriesPoints(rows, 'soil2_pct'), color: c('--soil') }, percent)],
+        line: Number.isFinite(dryLine) ? { value: dryLine, side: 'left', color: c('--soil') } : null,
+      });
+    }
     paintChart($('cLight'), {
       label: '빛', ink: ink,
       series: [{ points: seriesPoints(rows, 'light'), color: c('--amber'), floor: 0 }],

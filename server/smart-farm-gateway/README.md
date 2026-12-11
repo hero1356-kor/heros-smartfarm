@@ -13,6 +13,7 @@
   - 타임랩스는 15분마다(`FARM_TIMELAPSE_MINUTES`, 매시 0·15·30·45분) 원본 JPEG를 `timelapse/`에 한 장 저장한다. 밤에도 남긴다. 카메라가 끊긴 칸은 비운다. `GET /api/timelapse`는 마지막 파일 이름과 오늘 장수. `GET /timelapse`에서 저장된 원본을 본다. 목록은 `GET /api/timelapse/frames`, 파일은 `GET /api/timelapse/file/이름.jpg`. 사진을 다시 인코딩하지 않는다. 위쪽 웹캠도 같은 시각에 원본을 `timelapse-webcam/`에 남긴다. 목록은 `GET /api/timelapse/webcam/frames`, 파일은 `GET /api/timelapse/webcam/file/이름.jpg`. 보기 화면에서 웹캠을 고른다. 웹캠 주소를 비우면 저장하지 않는다
 - 화면은 어두운 테마가 기본이다. 오른쪽 위 버튼으로 밝게 바꿀 수 있다
 - 식물 정보는 `state/plant.json`에 저장한다. `GET /api/plant`, `POST /api/plant` (JSON: `preset`, `name`, `started_on`, `note`)
+- 바질(두 번째 화분) 토양: 보드 /api/data의 `soil2_raw`, `soil2_pct`, `soil2_ok`를 기록한다 (DB 열은 처음 켤 때 자동 추가, 예전 펌웨어면 빈칸). 마른 흙이면 "바질 흙이 말랐어요" 알림 (기준은 첫 화분과 같다). 급수 판단은 첫 화분만 쓴다. 배선은 wiring.md
 - 알림 (상태가 2번 연속 바뀔 때만): 물 부족과 해제, 온습도 수신 끊김과 복구, 보드 10분 무응답과 복구, 자동 급수 잠김과 해제, 마른 흙과 회복, 토양 센서 이상과 복구
 - 토양 센서 이상 알림: 보드의 `soil_ok`가 false면 알린다 (가짜 값이면 제외). 시험 모드에서도 Telegram으로 보내고, 게이트웨이를 켠 때 이미 이상해도 알린다
 - 급수 상한 알림: 보드의 `auto.code`가 `daily_cap`(흙이 말랐는데 하루 상한 때문에 못 줌)으로 바뀌면 하루에 한 번 알린다. 시험 모드에서는 기록에만 남긴다

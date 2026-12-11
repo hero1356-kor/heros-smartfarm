@@ -116,7 +116,7 @@ stop_event = threading.Event()
 db_lock = threading.Lock()
 
 FIELDS = ["device_time", "uptime_s", "rssi", "light_raw", "water_raw", "water_low",
-          "soil_raw", "temp_c", "humidity_pct", "climate_ok", "pump_today_ml", "soil_pct"]
+          "soil_raw", "temp_c", "humidity_pct", "climate_ok", "pump_today_ml", "soil_pct", "soil2_raw", "soil2_pct"]
 
 
 def kst(ts):
@@ -136,6 +136,10 @@ def db_connect():
     columns = [row[1] for row in conn.execute("PRAGMA table_info(readings)")]
     if "soil_pct" not in columns:   # 3단계에서 추가한 열 (예전 기록은 빈칸)
         conn.execute("ALTER TABLE readings ADD COLUMN soil_pct INTEGER")
+    # 바질(두 번째 화분) 토양. 예전 기록과 예전 펌웨어는 빈칸(NULL)
+    for name in ("soil2_raw", "soil2_pct"):
+        if name not in columns:
+            conn.execute("ALTER TABLE readings ADD COLUMN {} INTEGER".format(name))
     conn.commit()
     return conn
 
@@ -151,7 +155,7 @@ def store_reading(ts, data):
             value = int(value)
         row.append(value)
     with db_lock:
-        DB.execute("INSERT OR REPLACE INTO readings VALUES (" + ",".join("?" * len(row)) + ")", row)
+        DB.execute("INSERT OR REPLACE INTO readings (ts, " + ", ".join(FIELDS) + ") VALUES (" + ",".join("?" * len(row)) + ")", row)
         DB.commit()
 
 
@@ -276,6 +280,7 @@ class Monitor(threading.Thread):
         auto = data.get("auto") if isinstance(data.get("auto"), dict) else {}
         self.check_soil_sensor(data)
         self.check_soil(data, auto)
+        self.check_soil2(data, auto)
         if auto:
             self.check_daily_cap(data, auto)
             self.transition("lock", bool(auto.get("locked")),
@@ -311,6 +316,25 @@ class Monitor(threading.Thread):
         self.transition("soil", dry,
                         "흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
                         "흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
+
+    def check_soil2(self, data, auto):
+        """바질(두 번째 화분) 흙이 마르면 알린다. 알림만 하고, 급수 판단은 첫 화분만 쓴다.
+
+        예전 펌웨어(soil2 값 없음)이거나 센서 값이 이상하면 판단하지 않는다. 기준은 첫 화분과 같다.
+        """
+        if auto.get("mode") != "dry_run":
+            return
+        pct = data.get("soil2_pct")
+        if data.get("soil2_ok") is not True or not isinstance(pct, (int, float)):
+            return
+        below = SOIL_ALERT_PCT if SOIL_ALERT_PCT is not None else auto.get("dry_below_pct")
+        if not isinstance(below, (int, float)):
+            return
+        was_dry = self.states.get("soil2", {}).get("bad", False)
+        dry = pct < below + (SOIL_ALERT_MARGIN if was_dry else 0)
+        self.transition("soil2", dry,
+                        "바질 흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
+                        "바질 흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
 
     def check_soil_sensor(self, data):
         """토양 센서 값이 정상 범위를 벗어나면 알린다. 그동안 보드는 급수 판단을 멈춘다.
@@ -775,10 +799,10 @@ def history(hours):
     since = int(time.time()) - hours * 3600
     with db_lock:
         rows = DB.execute(
-            "SELECT ts, light_raw, water_raw, water_low, temp_c, humidity_pct, soil_raw, soil_pct FROM readings"
+            "SELECT ts, light_raw, water_raw, water_low, temp_c, humidity_pct, soil_raw, soil_pct, soil2_raw, soil2_pct FROM readings"
             " WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
     step = max(1, len(rows) // 1500)   # 그래프용으로 1500점 안쪽으로 줄인다
-    keys = ["ts", "light", "water", "water_low", "temp", "humidity", "soil", "soil_pct"]
+    keys = ["ts", "light", "water", "water_low", "temp", "humidity", "soil", "soil_pct", "soil2", "soil2_pct"]
     return [dict(zip(keys, row)) for row in rows[::step]]
 
 
