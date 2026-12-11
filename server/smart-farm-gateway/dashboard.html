@@ -120,9 +120,13 @@
     border-radius: 999px; border: 1px solid var(--line); background: rgba(20, 20, 19, .72);
     color: var(--ivory); font: 600 var(--fs-xs)/1 var(--sans); cursor: pointer; }
   .guide-btn[aria-pressed="true"] { background: var(--clay-fill); border-color: var(--clay-line); color: var(--clay-text); }
-  .guide-err { position: absolute; right: 6px; bottom: 32px; z-index: 4; width: max-content; max-width: calc(100% - 12px);
-    padding: 2px 6px; border-radius: 8px; background: rgba(20, 20, 19, .72); color: var(--clay-text);
-    font: 700 10px/1.3 var(--sans); text-align: right; white-space: pre-line; pointer-events: none; }
+  .guide-tools { position: absolute; right: 6px; bottom: 32px; z-index: 4; display: flex; flex-direction: column;
+    align-items: flex-end; gap: 4px; max-width: calc(100% - 12px); }
+  .guide-err { width: max-content; max-width: 100%; padding: 2px 6px; border-radius: 8px;
+    background: rgba(20, 20, 19, .72); color: var(--clay-text); font: 700 10px/1.3 var(--sans);
+    text-align: right; white-space: pre-line; pointer-events: none; }
+  .zero-btn { height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line);
+    background: rgba(20, 20, 19, .72); color: var(--ivory); font: 700 10px/1 var(--sans); cursor: pointer; }
   .pot-guide { position: absolute; z-index: 2; pointer-events: none; }
   .pot-body, .pot-rim { position: absolute; border: 2px solid var(--clay-text); box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
   .pot-body { left: 20%; width: 52%; top: 67%; bottom: 2%; border-radius: 6% 6% 46% 46%; }
@@ -337,7 +341,9 @@
       -webkit-appearance: none; appearance: none; }
     .guide-btn::before { content: none; }
     .guide-btn[aria-pressed="true"] { background: var(--clay); border: 0; color: transparent; }
-    .guide-err { right: 4px; bottom: 30px; font-size: 9px; }
+    .guide-tools { right: 4px; bottom: 30px; }
+    .guide-err { font-size: 9px; }
+    .zero-btn { height: 18px; padding: 0 6px; font-size: 9px; }
     .stat { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: 4px var(--s2); }
     .stat .k { white-space: nowrap; font-size: var(--fs-xs); }
     .stat .k span, .stat .j { display: none; }
@@ -402,7 +408,10 @@
       <div class="fallback" id="fallback" aria-hidden="true"></div>
       <span class="cam-save" id="camSave" hidden></span>
       <span class="cam-badge" id="camBadge" hidden></span>
-      <div class="guide-err" id="guideErr" hidden></div>
+      <div class="guide-tools" id="guideTools" hidden>
+        <div class="guide-err" id="guideErr"></div>
+        <button type="button" class="zero-btn" id="zeroBtn">영점</button>
+      </div>
       <button type="button" class="guide-btn" id="guideBtn" aria-pressed="false" aria-label="화분 위치">위치</button>
       <div class="pot-guide" id="potGuide" hidden>
         <span class="pot-mid"></span>
@@ -1444,9 +1453,31 @@
     box.style.top = ((h - dh) / 2) + 'px';
     box.style.width = dw + 'px';
     box.style.height = dh + 'px';
+    const sx = dw / nw;
+    const sy = dh / nh;
+    box.style.transform = `translate(${potZero.dx * sx}px, ${potZero.dy * sy}px)`;
   }
   let guideOn = false;
+  let potZero = { dx: 0, dy: 0 };
+  let lastShift = null;
   try { guideOn = localStorage.getItem('farm.potGuide') === '1'; } catch (err) { /* 저장 공간이 없어도 버튼은 동작한다 */ }
+  try {
+    const saved = JSON.parse(localStorage.getItem('farm.potZero') || '');
+    if (saved && Number.isFinite(saved.dx) && Number.isFinite(saved.dy)) potZero = { dx: saved.dx, dy: saved.dy };
+  } catch (err) { /* 영점이 없어도 07:00 기준으로 본다 */ }
+  // 영점은 서버에 저장한다 (/api/pot-zero). 서버에 아직 없거나 못 읽으면 이 브라우저에 남은 값을 쓴다
+  function loadPotZero() {
+    fetch('/api/pot-zero', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('status'))))
+      .then((data) => {
+        if (!data || !data.saved || !Number.isFinite(data.dx) || !Number.isFinite(data.dy)) return;
+        potZero = { dx: data.dx, dy: data.dy };
+        try { localStorage.setItem('farm.potZero', JSON.stringify(potZero)); } catch (err2) { /* 저장 공간이 없어도 서버 값은 쓴다 */ }
+        placePotGuide();
+        showShift();
+      })
+      .catch(() => { /* 서버를 못 읽으면 이 브라우저 값 그대로 */ });
+  }
   // 위치 선이 맞춰 둔 07:00 화면. 화분 벽만 비교한다.
   const SHIFT_REF = '/api/timelapse/file/20261130-070000.jpg';
   const POT_BOX = { x: 280, y: 1450, w: 540, h: 300 };
@@ -1483,17 +1514,18 @@
   function measureShift(img) {
     const tw = Math.round(POT_BOX.w / SHIFT_SCALE);
     const th = Math.round(POT_BOX.h / SHIFT_SCALE);
-    const margin = SHIFT_RAD * SHIFT_SCALE;
+    // 검색 끝이면 한 칸만 더 본다. 밖이 더 안 비슷하면 그 끝을 그대로 쓴다.
+    const look = SHIFT_RAD + 1;
+    const margin = look * SHIFT_SCALE;
     if (!refGray) refGray = grayPatch(shiftRef, scaledBox(shiftRef, 0), tw, th);
-    const cur = grayPatch(img, scaledBox(img, margin), tw + SHIFT_RAD * 2, th + SHIFT_RAD * 2);
-    const rad = SHIFT_RAD;
+    const cur = grayPatch(img, scaledBox(img, margin), tw + look * 2, th + look * 2);
     let best = null;
-    for (let dy = -rad; dy <= rad; dy += 1) {
-      for (let dx = -rad; dx <= rad; dx += 1) {
+    for (let dy = -look; dy <= look; dy += 1) {
+      for (let dx = -look; dx <= look; dx += 1) {
         let acc = 0;
         for (let y = 0; y < refGray.h; y += 1) {
           const rb = y * refGray.w;
-          const cb = (y + rad + dy) * cur.w + (rad + dx);
+          const cb = (y + look + dy) * cur.w + (look + dx);
           for (let x = 0; x < refGray.w; x += 1) {
             const diff = refGray.data[rb + x] - cur.data[cb + x];
             acc += diff * diff;
@@ -1502,7 +1534,10 @@
         if (!best || acc < best.acc) best = { acc, dx, dy };
       }
     }
-    return { dx: best.dx * SHIFT_SCALE, dy: best.dy * SHIFT_SCALE, edge: Math.abs(best.dx) === rad || Math.abs(best.dy) === rad };
+    const edge = Math.abs(best.dx) > SHIFT_RAD || Math.abs(best.dy) > SHIFT_RAD;
+    const dx = Math.max(-SHIFT_RAD, Math.min(SHIFT_RAD, best.dx));
+    const dy = Math.max(-SHIFT_RAD, Math.min(SHIFT_RAD, best.dy));
+    return { dx: dx * SHIFT_SCALE, dy: dy * SHIFT_SCALE, edge };
   }
   function shiftLabel(dx, dy, edge) {
     const x = Math.round(dx);
@@ -1514,20 +1549,39 @@
   function showShift() {
     const err = $('guideErr');
     const img = $('camImg');
-    if (!guideOn) { err.hidden = true; return; }
-    err.hidden = false;
+    if (!guideOn) return;
     if (!img.naturalWidth) { err.textContent = '사진 불러오는 중'; return; }
     if (shiftBusy) return;
     if (!shiftRef.complete || !shiftRef.naturalWidth) { err.textContent = '기준 불러오는 중'; return; }
     shiftBusy = true;
     try {
       const found = measureShift(img);
-      err.textContent = shiftLabel(found.dx, found.dy, found.edge);
+      lastShift = found;
+      err.textContent = shiftLabel(found.dx - potZero.dx, found.dy - potZero.dy, found.edge);
     } catch (err2) {
       err.textContent = '오차를 못 재었어요';
     } finally {
       shiftBusy = false;
     }
+  }
+  function setPotZero() {
+    const err = $('guideErr');
+    if (!lastShift) { err.textContent = '오차를 아직 못 재었어요'; return; }
+    if (lastShift.edge) { err.textContent = '범위 밖이라 영점을 못 잡아요'; return; }
+    potZero = { dx: lastShift.dx, dy: lastShift.dy };
+    try { localStorage.setItem('farm.potZero', JSON.stringify(potZero)); } catch (err2) { /* 저장이 거절돼도 이번 화면에는 적용한다 */ }
+    placePotGuide();
+    const zeroText = shiftLabel(0, 0, false);
+    err.textContent = zeroText;
+    // 서버에도 남긴다. 그래야 다른 화면에서도, 사진을 맞출 때도 같은 위치를 쓴다
+    fetch('/api/pot-zero', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(potZero),
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('status'))))
+      .then(() => { err.textContent = zeroText + '\n서버에 저장'; })
+      .catch(() => { err.textContent = zeroText + '\n이 화면에만 저장'; });
   }
   function alignGuideBtn() {
     const btn = $('guideBtn');
@@ -1545,6 +1599,7 @@
   }
   function paintPotGuide() {
     $('potGuide').hidden = !guideOn;
+    $('guideTools').hidden = !guideOn;
     $('guideBtn').setAttribute('aria-pressed', guideOn ? 'true' : 'false');
     $('guideBtn').textContent = '위치';
     try { localStorage.setItem('farm.potGuide', guideOn ? '1' : '0'); } catch (err) { /* 같은 이유 */ }
@@ -1556,9 +1611,14 @@
     guideOn = !guideOn;
     paintPotGuide();
   });
+  $('zeroBtn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    setPotZero();
+  });
   $('camImg').addEventListener('load', () => { placePotGuide(); showShift(); });
   window.addEventListener('resize', () => { placePotGuide(); alignGuideBtn(); });
   paintPotGuide();
+  loadPotZero();
   let webcamRetry = null;
   function webcamSrc() {
     $('webcamLive').src = '/api/webcam.mjpg?t=' + Date.now();

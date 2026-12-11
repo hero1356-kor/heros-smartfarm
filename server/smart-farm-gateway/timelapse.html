@@ -64,6 +64,7 @@
     place-items: center;
   }
   .stage.webcam { width: min(100%, calc((100dvh - 280px) * 4 / 3)); aspect-ratio: 4 / 3; }
+  .stage.aligned { width: min(100%, calc((100dvh - 280px) * 11 / 7)); aspect-ratio: 11 / 7; }
   .stage img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; background: #100F0E; }
   .empty { color: var(--muted); padding: 24px; text-align: center; }
   .controls { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
@@ -93,6 +94,7 @@
   <div class="days" id="cams">
     <button type="button" id="camPhone" aria-pressed="true">아이폰</button>
     <button type="button" id="camWebcam" aria-pressed="false">웹캠</button>
+    <button type="button" id="camAligned" aria-pressed="false" title="화분 영점으로 맞춰 자른 사진">화분 맞춤</button>
   </div>
   <div class="days" id="days" hidden></div>
   <div class="stage" id="stage">
@@ -127,9 +129,12 @@
   let playing = false;
   let camera = 'phone';
   let loadGen = 0;
+  let aligned = false; // 아이폰 사진을 화분 영점(/api/pot-zero)으로 맞춰 자른 것으로 본다
 
   const api = () => (camera === 'webcam' ? '/api/timelapse/webcam' : '/api/timelapse');
-  const src = (name) => api() + '/file/' + encodeURIComponent(name);
+  const src = (name) => (aligned && camera === 'phone'
+    ? '/api/timelapse/aligned/' + encodeURIComponent(name)
+    : api() + '/file/' + encodeURIComponent(name));
   const shown = () => frames[index] || null;
 
   function labelDay(key) {
@@ -257,6 +262,7 @@
     frameEl.removeAttribute('src');
     frameEl.removeAttribute('data-src');
     $('stage').classList.toggle('webcam', camera === 'webcam');
+    paintAligned();
     $('camPhone').setAttribute('aria-pressed', String(camera === 'phone'));
     $('camWebcam').setAttribute('aria-pressed', String(camera === 'webcam'));
     load().catch(() => { $('lead').textContent = '목록을 가져오지 못했어요'; });
@@ -286,6 +292,17 @@
     $('empty').textContent = `아직 저장된 ${who} 사진이 없어요. ${interval}분마다 원본 한 장을 남깁니다.`;
   }
 
+  function paintAligned() {
+    const on = aligned && camera === 'phone';
+    $('camAligned').hidden = camera !== 'phone';
+    $('camAligned').setAttribute('aria-pressed', String(on));
+    $('stage').classList.toggle('aligned', on);
+  }
+  $('camAligned').addEventListener('click', () => {
+    aligned = !aligned;
+    paintAligned();
+    show(index, false);
+  });
   $('camPhone').addEventListener('click', () => setCamera('phone'));
   $('camWebcam').addEventListener('click', () => setCamera('webcam'));
   $('prev').addEventListener('click', () => { stop(); show(index - 1); });
@@ -296,7 +313,7 @@
     if (!frameEl.getAttribute('src')) return;
     frameEl.hidden = true;
     $('empty').hidden = false;
-    $('empty').textContent = '이 사진을 열지 못했어요';
+    $('empty').textContent = aligned ? '이 사진을 맞추지 못했어요' : '이 사진을 열지 못했어요';
   });
   document.addEventListener('keydown', (event) => {
     if (event.target.closest('input, textarea')) return;

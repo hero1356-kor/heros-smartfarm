@@ -74,6 +74,16 @@
 
 처음에는 시스템 서비스(`/etc/systemd/system`, [smart-farm-gateway.service](smart-farm-gateway.service))로 설치했다가, 재시작할 때마다 비밀번호를 묻지 않도록 사용자 서비스로 옮겼다.
 
+## 화분 영점 (서버에 저장)
+
+- 대시보드의 "위치" → "영점"을 누르면 그 위치(`dx`, `dy`, 기준 07:00 사진 대비 px)를 서버(`state/pot_zero.json`)에 저장한다. 다른 화면에서 열어도 같은 영점이 나오고, 서버를 못 읽으면 이 브라우저에 남은 값을 쓴다
+- 영점을 새로 잡을 때마다 기록(history)에 한 줄이 쌓인다. 옛 사진은 그 시각에 적용됐던 영점으로 맞춘다. 기록이 없는 시기는 (0, 0)이다
+- `GET /api/pot-zero` (`?at=20261207-201500.jpg` 를 주면 그 사진 시각의 영점도), `POST /api/pot-zero` (JSON: `dx`, `dy`, 선택 `effective_from` 예 `"2026-12-07 20:00"`, 선택 `ref`). 옮긴 뒤 한참 지나 눌렀다면 `effective_from` 으로 옮긴 시각을 적어 둔다
+- `GET /api/timelapse/aligned/<사진 이름>.jpg`: 영점대로 화분이 늘 같은 자리에 오게 자른 사진 (660x420). `GET /api/pot-zero/live.jpg`: 지금 사진을 지금 영점으로 자른 것. 타임랩스 화면의 "화분 맞춤" 버튼으로 볼 수 있다
+- 자르기는 `pot_crop.py` (Pillow, `FARM_IMAGE_PYTHON`). 맞춘 사진은 `state/pot_zero_aligned/` 에 저장해 두고 같은 영점이면 다시 쓴다. 원본 사진은 건드리지 않는다
+- 폴더로 내보내기: `pot_align_export.py --from 20261201 --out ~/pot_aligned`
+- 읽기 전용 프록시(`smart-farm-readonly-proxy`)는 허용 목록 방식이라 이 주소들은 지나가지 않는다
+
 ## 시험
 
 Mac에서 가짜 보드로 확인했다 (2026-11-29): 저장, 물 부족 알림과 해제, 온습도 끊김과 복구, 무응답과 복구, 웹 페이지, 잘못된 입력 400. Telegram 전송은 토큰을 넣은 뒤 실제로 확인해야 한다.

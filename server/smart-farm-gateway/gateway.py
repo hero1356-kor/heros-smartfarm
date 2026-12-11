@@ -39,6 +39,7 @@ from sprout import (SproutWatch, check_runner, collect_frames, observed_stage, r
 from sprout_check import DEFAULT_ROI, parse_roi  # noqa: E402
 from aim import Aim, Camera, locate_runner  # noqa: E402
 from dataset import Dataset  # noqa: E402
+from pot_zero import AlignedFrames, PotZero, crop_runner  # noqa: E402
 from bloom import BloomAlarm, expected_date, flower_window_open  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
@@ -853,6 +854,20 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "없는 사진이에요"}, 404)
                 else:
                     self.send_bytes(path.read_bytes(), "image/jpeg", "public, max-age=86400")
+            elif url.path == "/api/pot-zero":
+                self.send_json(POTZERO.status(query.get("at", [""])[0] or None))
+            elif url.path == "/api/pot-zero/live.jpg":
+                self.send_pot_live()
+            elif url.path.startswith("/api/timelapse/aligned/"):
+                name = urllib.parse.unquote(url.path[len("/api/timelapse/aligned/"):])
+                path = TIMELAPSE.frame_path(name)
+                body = ALIGNED.frame(path) if path is not None else None
+                if path is None:
+                    self.send_json({"error": "없는 사진이에요"}, 404)
+                elif body is None:
+                    self.send_json({"error": "사진을 맞추지 못했어요"}, 503)
+                else:
+                    self.send_bytes(body, "image/jpeg", "no-cache")      # 옛 영점을 나중에 고치면 달라질 수 있어 매번 확인한다
             elif url.path in ("/aim", "/aim/"):
                 self.send_html("aim.html")
             elif url.path in ("/api/aim", "/api/aim/measure"):
@@ -909,6 +924,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_pot_live(self):
+        """지금 아이폰 사진을 지금 영점으로 맞춰 자른 것 (저장하지 않는다)."""
+        if not CAMERA_SNAPSHOT_URL:
+            self.send_json({"error": "카메라를 설정하지 않았어요"}, 404)
+            return
+        try:
+            with urllib.request.urlopen(CAMERA_SNAPSHOT_URL, timeout=8) as response:
+                body = response.read(CAMERA_MAX_BYTES + 1)
+            if len(body) > CAMERA_MAX_BYTES or not is_jpeg(body):
+                raise ValueError("사진이 아니에요")
+        except Exception:
+            self.send_json({"error": "카메라 사진을 가져오지 못했어요"}, 503)
+            return
+        aligned = ALIGNED.live(body, STATE_DIR / "pot_zero_aligned")
+        if aligned is None:
+            self.send_json({"error": "사진을 맞추지 못했어요"}, 503)
+        else:
+            self.send_bytes(aligned, "image/jpeg", "no-store")
+
     def send_webcam_stream(self):
         """위쪽 웹캠 MJPEG를 그대로 이어 보낸다. 화면이 끊기면 여기서도 끊긴다."""
         url = webcam_stream_url()
@@ -951,6 +985,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/light/switch": lambda body: LIGHT.switch(body.get("on") if isinstance(body, dict) else None),
             "/api/sprout/reset": self.post_sprout_reset,
             "/api/aim": lambda body: AIM.save(body),
+            "/api/pot-zero": self.post_pot_zero,
         }
         if path not in handlers:
             self.send_json({"error": "없는 주소예요"}, 404)
@@ -988,6 +1023,11 @@ class Handler(BaseHTTPRequestHandler):
         BLOOM.check(plant)
         return plant
 
+    def post_pot_zero(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("{\"dx\": 0, \"dy\": 0} 형식으로 보내 주세요")
+        return POTZERO.set(body.get("dx"), body.get("dy"), body.get("effective_from"), body.get("ref"))
+
     def post_sprout_reset(self, body):
         if body != {"confirm": True}:
             raise ValueError("{\"confirm\": true} 로 보내 주세요")
@@ -1000,7 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUT, WEBCAM, WEBCAM_STACK, BLOOM, FLOWER, AIM, DATASET
+    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUT, WEBCAM, WEBCAM_STACK, BLOOM, FLOWER, AIM, DATASET, POTZERO, ALIGNED
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     DB = db_connect()
     MONITOR = Monitor()
@@ -1014,6 +1054,9 @@ def main():
     TIMELAPSE = Saver(TIMELAPSE_DIR, TIMELAPSE_MINUTES)
     WEBCAM_TIMELAPSE = Saver(WEBCAM_TIMELAPSE_DIR, TIMELAPSE_MINUTES)
     threading.Thread(target=timelapse_loop, name="farm-timelapse", daemon=True).start()
+    # 화분 영점: 대시보드에서 잡은 위치를 저장하고, 그 위치로 맞춘 사진을 만든다 (pot_zero.py)
+    POTZERO = PotZero(STATE_DIR / "pot_zero.json")
+    ALIGNED = AlignedFrames(POTZERO, STATE_DIR / "pot_zero_aligned", crop_runner(IMAGE_PYTHON, str(HERE / "pot_crop.py")))
     script = str(HERE / "sprout_check.py")
     phone_roi = parse_roi(ENV.get("FARM_SPROUT_ROI", "")) if ENV.get("FARM_SPROUT_ROI") else DEFAULT_ROI
 
