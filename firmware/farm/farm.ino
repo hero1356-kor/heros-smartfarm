@@ -38,7 +38,7 @@
  *   - secrets.h에 OTA_PASSWORD를 적으면 다음 업로드부터 Wi-Fi로 올릴 수 있다
  *
  * LCD(1602, 4비트 연결)에는 2초마다 온습도, 밝기, 토양 %, 상태(OK, LOW 물 부족, ERR 잠김), 시각을 보여 준다.
- * RGB LED: 초록 정상, 노랑 판단 못 함 (토양 센서 없음, 시각 모름), 빨강 물 부족이나 잠김, 파랑 급수.
+ * RGB LED: 초록 정상, 노랑 판단 못 함 (토양 센서 없음, 시각 모름), 빨강 물 부족, 잠김, 흙 마름, 파랑 급수.
  * LCD 라이브러리 없이 직접 구동한다 (라이브러리 설치가 필요 없게).
  *
  * 주의: 펌프는 물에 잠긴 상태에서만 작동시키고, 노즐은 빈 컵을 향하게 한다.
@@ -72,6 +72,8 @@ const int PIN_PUMP_IB     = 26;
 const int PIN_LED_R       = 18;
 const int PIN_LED_G       = 19;
 const int PIN_LED_B       = 23;
+// 상태 LED 밝기 (0~255). 켤 때 이 세기로 PWM을 낸다. 1은 약 0.4%로 거의 꺼진 것처럼 보인다. 보이게 하려면 4~12로 올린다
+const int LED_LEVEL       = 1;
 // LCD 1602 (RW는 GND에 연결)
 const int PIN_LCD_RS      = 13;
 const int PIN_LCD_E       = 14;
@@ -171,16 +173,18 @@ bool climateFresh() {
 }
 
 // ---------- 출력 ----------
+// 밝기는 analogWrite(PWM)로 낮춘다. digitalWrite는 켜짐/꺼짐뿐이라 너무 밝다
 void setLed(bool r, bool g, bool b) {
-  digitalWrite(PIN_LED_R, r ? HIGH : LOW);
-  digitalWrite(PIN_LED_G, g ? HIGH : LOW);
-  digitalWrite(PIN_LED_B, b ? HIGH : LOW);
+  analogWrite(PIN_LED_R, r ? LED_LEVEL : 0);
+  analogWrite(PIN_LED_G, g ? LED_LEVEL : 0);
+  analogWrite(PIN_LED_B, b ? LED_LEVEL : 0);
 }
 
 void showStatusLed() {
   if (locked || waterLow) setLed(true, false, false);               // 빨강: 잠김, 물 부족
   else if (lastVerdict.decision == Decision::Stop || !timeReady())
     setLed(true, true, false);                                       // 노랑: 판단 못 함
+  else if (lastVerdict.decision == Decision::Water) setLed(true, false, false);  // 빨강: 흙이 말라 물을 줘야 함
   else setLed(false, true, false);                                   // 초록: 정상
 }
 
@@ -775,6 +779,7 @@ void printHelp() {
 
 void testLed() {
   Serial.println("빨강"); setLed(true, false, false); delay(700);
+  Serial.println("노랑"); setLed(true, true, false); delay(700);
   Serial.println("초록"); setLed(false, true, false); delay(700);
   Serial.println("파랑"); setLed(false, false, true); delay(700);
   showStatusLed();
