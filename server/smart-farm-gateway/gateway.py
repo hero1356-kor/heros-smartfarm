@@ -136,7 +136,7 @@ def db_connect():
     columns = [row[1] for row in conn.execute("PRAGMA table_info(readings)")]
     if "soil_pct" not in columns:   # 3단계에서 추가한 열 (예전 기록은 빈칸)
         conn.execute("ALTER TABLE readings ADD COLUMN soil_pct INTEGER")
-    # 바질(두 번째 화분) 토양. 예전 기록과 예전 펌웨어는 빈칸(NULL)
+    # 바질 2(두 번째 화분) 토양. 예전 기록과 예전 펌웨어는 빈칸(NULL)
     for name in ("soil2_raw", "soil2_pct"):
         if name not in columns:
             conn.execute("ALTER TABLE readings ADD COLUMN {} INTEGER".format(name))
@@ -314,11 +314,11 @@ class Monitor(threading.Thread):
         was_dry = self.states.get("soil", {}).get("bad", False)
         dry = pct < below + (SOIL_ALERT_MARGIN if was_dry else 0)
         self.transition("soil", dry,
-                        "흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
-                        "흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
+                        "바질 1 흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
+                        "바질 1 흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
 
     def check_soil2(self, data, auto):
-        """바질(두 번째 화분) 흙이 마르면 알린다. 알림만 하고, 급수 판단은 첫 화분만 쓴다.
+        """바질 2(두 번째 화분) 흙이 마르면 알린다. 알림만 하고, 급수 판단은 첫 화분만 쓴다.
 
         예전 펌웨어(soil2 값 없음)이거나 센서 값이 이상하면 판단하지 않는다. 기준은 첫 화분과 같다.
         """
@@ -333,8 +333,8 @@ class Monitor(threading.Thread):
         was_dry = self.states.get("soil2", {}).get("bad", False)
         dry = pct < below + (SOIL_ALERT_MARGIN if was_dry else 0)
         self.transition("soil2", dry,
-                        "바질 흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
-                        "바질 흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
+                        "바질 2 흙이 말랐어요 (토양 수분 {}%, 기준 {}%). 직접 물을 주세요.".format(pct, below),
+                        "바질 2 흙이 다시 촉촉해요 (토양 수분 {}%).".format(pct))
 
     def check_soil_sensor(self, data):
         """토양 센서 값이 정상 범위를 벗어나면 알린다. 그동안 보드는 급수 판단을 멈춘다.

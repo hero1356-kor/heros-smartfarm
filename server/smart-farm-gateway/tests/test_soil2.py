@@ -1,4 +1,4 @@
-"""바질(두 번째 화분) 토양 시험: DB 열 추가, 예전 펌웨어 호환, 알림, 첫 화분 판단과 분리.
+"""바질 2(두 번째 화분) 토양 시험: DB 열 추가, 예전 펌웨어 호환, 알림, 첫 화분 판단과 분리.
 실행: python3 -m unittest discover -s server/smart-farm-gateway/tests"""
 import sqlite3
 import sys
@@ -98,10 +98,10 @@ class Soil2AlertTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         kind, message, telegram = self.sent[0]
         self.assertEqual((kind, telegram), ("soil2", True))
-        self.assertIn("바질", message)
+        self.assertIn("바질 2", message)
         self.feed(60, 60)
         self.assertEqual(len(self.sent), 2)
-        self.assertIn("바질 흙이 다시 촉촉", self.sent[1][1])
+        self.assertIn("바질 2 흙이 다시 촉촉", self.sent[1][1])
 
     def test_old_firmware_or_bad_sensor_or_pump_mode_is_silent(self):
         self.monitor.check_soil2({"soil_pct": 5, "soil_ok": True}, AUTO)    # soil2 항목 없음
@@ -112,7 +112,7 @@ class Soil2AlertTest(unittest.TestCase):
         self.assertEqual(self.sent, [])
 
     def test_pot1_alert_is_independent(self):
-        # 바질이 말라도 봉선화 알림 상태는 건드리지 않는다
+        # 바질 2가 말라도 바질 1 알림 상태는 건드리지 않는다
         self.feed(10, 10)
         self.assertNotIn("soil", self.monitor.states)
         self.assertTrue(self.monitor.states["soil2"]["bad"])
