@@ -30,12 +30,12 @@
 <body>
 <h1>카메라 조준</h1>
 <div class="row"><button type="button" id="cWeb" class="on">위쪽 웹캠</button><button type="button" id="cPhone">아이폰</button></div>
+<div class="row"><button type="button" id="pLeft" class="on">왼쪽 화분 (바질 1)</button><button type="button" id="pRight">오른쪽 화분 (바질 2)</button></div>
 <div class="view" id="view"><img id="photo" alt="지금 카메라 사진"><svg id="overlay"></svg></div>
 <p id="guide"></p>
 <div class="row">
   <button type="button" id="bLive" class="on">실시간</button>
   <button type="button" id="bTap">직접 지정</button>
-  <button type="button" id="bAuto">자동 찾기</button>
   <button type="button" id="bSave" disabled>저장</button>
 </div>
 <dl>
@@ -44,11 +44,11 @@
   <dt>저장된 영역</dt><dd id="sSource">-</dd>
   <dt>감지 상태</dt><dd id="sState">-</dd>
 </dl>
-<footer><span>하늘색 = 저장된 영역 · 주황색 = 새 영역</span><a href="/">모니터링으로</a></footer>
+<footer><span>하늘색 = 저장된 영역 · 주황색 = 새 영역 · 회색 = 다른 화분</span><a href="/">모니터링으로</a></footer>
 <script>
 const $ = (id) => document.getElementById(id);
 const STEPS = ['① 흙의 왼쪽 끝을 눌러 주세요', '② 흙의 오른쪽 끝을 눌러 주세요', '③ 흙의 아래쪽 끝을 눌러 주세요'];
-let camera = 'webcam', status = null, draft = null, taps = [], tapping = false, live = true, busy = false, turn = 0, url = null;
+let view = 'webcam', pot = 1, camera = 'webcam', status = null, other = null, draft = null, taps = [], tapping = false, live = true, busy = false, turn = 0, url = null;
 
 function say(text) { $('guide').textContent = text; }
 
@@ -61,7 +61,7 @@ function draw() {
   svg.style.top = (r.top - box.top - 1 + (r.height - h) / 2) + 'px';
   svg.setAttribute('width', w); svg.setAttribute('height', h);
   const ellipse = (roi, color) => roi ? `<ellipse cx="${roi[0] * w}" cy="${roi[1] * h}" rx="${roi[2] * w}" ry="${roi[3] * h}" fill="none" stroke="${color}" stroke-width="2.5"/>` : '';
-  svg.innerHTML = (tapping ? '' : ellipse(status && status.roi, '#5ad1e6')) + ellipse(draft, '#ff9d6e')
+  svg.innerHTML = (tapping ? '' : ellipse(other, '#8b897f') + ellipse(status && status.roi, '#5ad1e6')) + ellipse(draft, '#ff9d6e')
     + taps.map(([x, y]) => `<circle cx="${x * w}" cy="${y * h}" r="5" fill="#ff9d6e"/>`).join('');
 }
 
@@ -71,7 +71,6 @@ function showStatus() {
   $('sState').textContent = status.detected_at ? '싹 확인됨 (' + status.detected_at + ')'
     : status.needs_roi ? '화분을 지정해야 해요' : status.moved ? '카메라가 움직여 맞추는 중'
     : status.has_baseline ? '확인 중 (기준 ' + (status.baseline_at || '-') + ')' : '기준 사진을 찍는 중';
-  $('bAuto').disabled = !status.auto;
 }
 
 async function api(path, options) {
@@ -87,11 +86,12 @@ async function refresh() {
   const mine = turn;
   try {
     const s = await api('/api/aim?camera=' + camera);
+    const o = await api('/api/aim?camera=' + key(view, 3 - pot));
     const res = await fetch(`/api/aim/frame.jpg?camera=${camera}&t=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) throw new Error('카메라 사진을 가져오지 못했어요');
     const blob = await res.blob();
     if (mine !== turn) return;
-    status = s; showStatus();
+    status = s; other = o.roi; showStatus();
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(blob);
     $('photo').src = url;
@@ -104,17 +104,22 @@ async function refresh() {
 
 function stopLive() { live = false; $('bLive').classList.remove('on'); }
 
-function pick(next) {
-  camera = next; turn++; status = null; draft = null; taps = []; tapping = false; busy = false;
+const key = (name, number) => name + (number === 1 ? '' : number);   // 서버의 이름: webcam, webcam2, iphone, iphone2
+
+function pick(next, number) {
+  view = next; pot = number; camera = key(next, number); turn++; status = null; other = null; draft = null; taps = []; tapping = false; busy = false;
   $('cWeb').classList.toggle('on', next === 'webcam'); $('cPhone').classList.toggle('on', next === 'iphone');
+  $('pLeft').classList.toggle('on', number === 1); $('pRight').classList.toggle('on', number === 2);
   $('bTap').classList.remove('on'); $('bSave').disabled = true; $('photo').removeAttribute('src'); $('overlay').innerHTML = '';
   for (const id of ['sSharp', 'sBright', 'sSource', 'sState']) $(id).textContent = '-';
   live = true; $('bLive').classList.add('on'); say('사진을 받는 중이에요…');
-  refresh().then(() => { if ($('guide').textContent === '사진을 받는 중이에요…') say('화분 전체가 보이게 맞춘 뒤 영역을 확인해 주세요'); });
+  refresh().then(() => { if ($('guide').textContent === '사진을 받는 중이에요…') say('하늘색 타원이 고른 화분의 흙에 맞는지 확인해 주세요'); });
 }
 
-$('cWeb').onclick = () => pick('webcam');
-$('cPhone').onclick = () => pick('iphone');
+$('cWeb').onclick = () => pick('webcam', pot);
+$('cPhone').onclick = () => pick('iphone', pot);
+$('pLeft').onclick = () => pick(view, 1);
+$('pRight').onclick = () => pick(view, 2);
 $('bLive').onclick = () => { live = !live; $('bLive').classList.toggle('on', live); if (live) { tapping = false; taps = []; $('bTap').classList.remove('on'); say(''); refresh(); draw(); } };
 $('bTap').onclick = () => {
   stopLive(); tapping = true; taps = []; draft = null; $('bSave').disabled = true; $('bTap').classList.add('on'); say(STEPS[0]); draw();
@@ -132,16 +137,6 @@ $('view').addEventListener('click', (e) => {
   if (roi[2] < 0.05 || roi[3] < 0.02) { say('너무 작아요. 직접 지정을 다시 눌러 주세요'); draw(); return; }
   draft = roi; $('bSave').disabled = false; say('주황색 타원이 흙에 맞으면 저장을 눌러 주세요'); draw();
 });
-$('bAuto').onclick = async () => {
-  stopLive(); tapping = false; taps = []; say('화분을 찾는 중이에요…');
-  try {
-    const m = await api('/api/aim/measure?find=1&camera=' + camera);
-    if (m.found) { draft = m.found.roi; $('bSave').disabled = false;
-      say((m.found.clipped.length ? `화분 ${m.found.clipped.join('·')}쪽이 잘려 있어요. ` : '') + '주황색 타원이 맞으면 저장을 눌러 주세요'); }
-    else say('화분을 찾지 못했어요. 직접 지정해 주세요');
-  } catch (e) { say(e.message); }
-  draw();
-};
 $('bSave').onclick = async () => {
   if (!draft) return;
   $('bSave').disabled = true;
@@ -153,7 +148,7 @@ $('bSave').onclick = async () => {
 $('photo').addEventListener('load', draw);
 window.addEventListener('resize', draw);
 setInterval(() => { if (live && !document.hidden) refresh(); }, 2500);
-pick('webcam');
+pick('webcam', 1);
 </script>
 </body>
 </html>

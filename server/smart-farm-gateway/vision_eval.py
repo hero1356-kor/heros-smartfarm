@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import sprout_check  # noqa: E402
 
-BRIGHT_MIN = 40   # sprout.py와 같다: 조명이 꺼진 사진은 건너뛴다
+BRIGHT_MIN = 25   # sprout.py와 같다: 조명이 꺼진 사진은 건너뛴다
 
 
 def main():

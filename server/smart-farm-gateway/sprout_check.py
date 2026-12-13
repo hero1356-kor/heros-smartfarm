@@ -12,6 +12,7 @@ Pillow가 있는 파이썬으로 실행한다 (게이트웨이 자체는 표준 
 환경 변수:
   FARM_SPROUT_ROI   화분 흙 영역 타원 "가운데x,가운데y,가로반지름,세로반지름" (사진 크기에 대한 비율 0~1)
   FARM_BLOOM_ROI    꽃 찾을 영역 (기본: 흙 위쪽, 봉선화 줄기와 꽃이 들어갈 만큼)
+  FARM_OTHER_ROI    같은 사진에 있는 다른 화분의 흙 타원. 물을 주면 색이 크게 바뀌므로 카메라가 옮겨졌는지 볼 때 뺀다
 출력: JSON 한 줄.
   {"ok": true, "mode": "green", "bright": 72, "hit_px": 0, "new_px": 0, "blobs": [{"px": 9, "zone": "중앙"}], "roi_px": 14658}
   {"ok": false, "error": "..."}
@@ -239,8 +240,8 @@ def scene_match(frame, baseline, shift, exclude):
     return top / bottom if bottom > count * 4 else None   # 밋밋한 장면(상관을 잴 무늬가 없음)은 판단하지 않는다
 
 
-def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None):
-    """anchor: 위치를 맞출 때 쓸 영역 (꽃은 화분 테두리). 없으면 roi로 맞춘다."""
+def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, other=None):
+    """anchor: 위치를 맞출 때 쓸 영역 (꽃은 화분 테두리). 없으면 roi로 맞춘다. other: 같은 사진에 있는 다른 화분의 흙."""
     threshold = FLOWER_SAT_MIN if mode == "red" else GREEN_MIN
     shift_x = shift_y = 0
     if baseline is not None:
@@ -275,6 +276,8 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None):
     if baseline is not None:
         soil = anchor or roi
         exclude = [soil] if mode == "green" else [soil, roi]
+        if other:
+            exclude.append(other)
         # 화분에 맞춘 이동으로 장면이 맞으면 카메라가 조금 움직인 것, 이동 없이 맞으면 화분만 밀린 것.
         # 둘 다 아니면 카메라를 옮긴 것으로 본다
         scores = [scene_match(frame, baseline, offset, exclude) for offset in {(shift_x, shift_y), (0, 0)}]
@@ -410,7 +413,8 @@ def main():
             baseline = Image.open(args[1]).convert("RGB")
             if baseline.size != frame.size:
                 baseline = baseline.resize(frame.size)
-        result = analyse(frame, baseline, roi, mode, anchor=soil, blob_ratio=ratio)
+        other = parse_roi(os.environ["FARM_OTHER_ROI"]) if os.environ.get("FARM_OTHER_ROI") else None
+        result = analyse(frame, baseline, roi, mode, anchor=soil, blob_ratio=ratio, other=other)
     except ImportError:
         result = {"ok": False, "error": "Pillow가 없어요. FARM_IMAGE_PYTHON에 Pillow가 있는 파이썬을 지정해 주세요"}
     except Exception as exc:  # 어떤 오류든 한 줄 JSON으로 알린다

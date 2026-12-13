@@ -27,7 +27,8 @@ from datetime import datetime, timedelta, timezone
 KST = timezone(timedelta(hours=9))
 log = logging.getLogger("farm")
 CONFIRM = 3            # 연속 몇 번 보여야 알리는지
-BRIGHT_MIN = 40        # 화분 영역 평균 밝기가 이보다 낮으면 조명이 꺼진 것으로 보고 건너뛴다
+BRIGHT_MIN = 25        # 화분 영역 평균 밝기가 이보다 낮으면 조명이 꺼진 것으로 보고 건너뛴다 (12/13 바질 화분: 켬 38~91, 끔 약 0.5.
+                       # 웹캠 합친 사진은 꺼지면 18 아래로 남으므로 그보다 높아야 한다)
 NEAR = 0.012           # 두 상자가 이 여유(사진 크기 비율) 안에서 닿으면 같은 자리 (조금 흔들리거나 자란 것)
 STACK_FRAMES = 8       # 웹캠: 합칠 사진 수
 STACK_MIN_FRAMES = 6   # 서로 다른 사진이 이만큼은 모여야 합친다 (적으면 노이즈가 남는다)

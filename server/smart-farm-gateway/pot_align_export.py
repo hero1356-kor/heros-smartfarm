@@ -37,14 +37,15 @@ def main(argv=None):
         day = src.name[:8]
         if (args.first and day < args.first) or (args.last and day > args.last) or not pot_zero.FRAME_NAME.match(src.name):
             continue
-        dx, dy = zero.offset_for_frame(src.name)
+        dx, dy, ref = zero.place_for_frame(src.name)
+        mark = "{},{}".format(dx, dy) + ("" if ref == pot_zero.REF_NAME else "," + ref)
         dst = out / src.name
         stamp = out / (src.name + ".offset")             # 영점이 바뀌면 다시 만들기 위한 표시
-        if dst.is_file() and stamp.is_file() and stamp.read_text() == "{},{}".format(dx, dy):
+        if dst.is_file() and stamp.is_file() and stamp.read_text() == mark:
             skipped += 1
             continue
-        pot_crop.crop_file(str(src), str(dst), pot_zero.crop_box(dx, dy))
-        stamp.write_text("{},{}".format(dx, dy))
+        pot_crop.crop_file(str(src), str(dst), pot_zero.crop_box(dx, dy, ref=ref))
+        stamp.write_text(mark)
         made += 1
     print("만든 사진 {}장, 이미 맞춰 둔 {}장 -> {}".format(made, skipped, out))
 

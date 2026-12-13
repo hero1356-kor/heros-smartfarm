@@ -46,15 +46,17 @@
   .days { display: flex; gap: 4px; overflow-x: auto; margin-bottom: 8px; }
   .days button, .ctl button, .strip button {
     height: 36px; border: 1px solid var(--line); background: transparent; color: var(--text);
-    border-radius: 8px; cursor: pointer; padding: 0 12px;
+    border-radius: 8px; cursor: pointer; padding: 0 12px; flex: none; white-space: nowrap;
   }
   .days button[aria-pressed="true"], .strip button[aria-current="true"] {
     background: var(--clay-fill); border-color: var(--clay); color: var(--clay-text);
   }
   .stage {
-    width: min(100%, calc((100dvh - 280px) * 9 / 16));
+    --r: .75;   /* 사진의 가로/세로 비율. 사진을 열 때 실제 값으로 바꾼다 */
+    position: relative;
+    width: min(100%, calc((100dvh - 280px) * var(--r)));
     max-height: calc(100dvh - 280px);
-    aspect-ratio: 9 / 16;
+    aspect-ratio: var(--r);
     margin: 0 auto;
     background: #100F0E;
     border: 1px solid var(--line);
@@ -63,9 +65,9 @@
     display: grid;
     place-items: center;
   }
-  .stage.webcam { width: min(100%, calc((100dvh - 280px) * 4 / 3)); aspect-ratio: 4 / 3; }
-  .stage.aligned { width: min(100%, calc((100dvh - 280px) * 11 / 7)); aspect-ratio: 11 / 7; }
   .stage img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; background: #100F0E; }
+  .stamp { position: absolute; left: 10px; bottom: 10px; padding: 3px 10px; border-radius: 999px; background: rgba(20, 20, 19, .62);
+    color: #FAF9F5; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
   .empty { color: var(--muted); padding: 24px; text-align: center; }
   .controls { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
   .ctl { display: flex; }
@@ -95,10 +97,12 @@
     <button type="button" id="camPhone" aria-pressed="true">아이폰</button>
     <button type="button" id="camWebcam" aria-pressed="false">웹캠</button>
     <button type="button" id="camAligned" aria-pressed="false" title="화분 영점으로 맞춰 자른 사진">화분 맞춤</button>
+    <button type="button" id="oldRun" aria-pressed="false" title="바질을 시작하기 전에 찍은 사진">이전 기록</button>
   </div>
   <div class="days" id="days" hidden></div>
   <div class="stage" id="stage">
     <img id="frame" alt="" hidden>
+    <span class="stamp" id="stamp" hidden></span>
     <p class="empty" id="empty" hidden>아직 저장된 사진이 없어요. 15분마다 원본 한 장을 남깁니다.</p>
   </div>
   <div class="controls">
@@ -119,6 +123,12 @@
   const $ = (id) => document.getElementById(id);
   const frameEl = $('frame');
   const scrub = $('scrub');
+  // 타임랩스 구간. 새로 심으면 시작 시각(첫 사진 이름)을 한 줄 더한다. 마지막 줄이 기본 화면이다
+  const RUNS = [
+    { name: '이전 기록', from: '00000000-000000' },
+    { name: '바질', from: '20261213-140000', day0: '20261213' },   // 바질 2화분, 2026-12-13 14:00 시작
+  ];
+  let run = RUNS.length - 1;
   let all = [];
   let days = [];
   let interval = 15;
@@ -139,6 +149,20 @@
 
   function labelDay(key) {
     return `${Number(key.slice(4, 6))}월 ${Number(key.slice(6, 8))}일`;
+  }
+
+  function inRun(name) {
+    const next = RUNS[run + 1];
+    return name >= RUNS[run].from && (!next || name < next.from);
+  }
+
+  // 사진 위의 시각 표시: 바질 D+0 · 12월 13일 14:00
+  function stampOf(item) {
+    const when = `${labelDay(item.day)} ${item.time}`;
+    const start = RUNS[run].day0;
+    if (!start) return when;
+    const ms = (key) => Date.UTC(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8));
+    return `${RUNS[run].name} D+${(ms(item.day) - ms(start)) / 86400000} · ${when}`;
   }
 
   function applyDay(next) {
@@ -173,6 +197,8 @@
       allBtn.addEventListener('click', () => applyDay(null));
       box.appendChild(allBtn);
     }
+    const current = box.querySelector('[aria-pressed="true"]');
+    if (current) centerChip(current);
   }
 
   function centerChip(button) {
@@ -201,6 +227,7 @@
     if (!frames.length) {
       frameEl.hidden = true;
       $('empty').hidden = false;
+      $('stamp').hidden = true;
       $('caption').textContent = '';
       scrub.max = 0;
       scrub.value = 0;
@@ -216,6 +243,8 @@
       frameEl.setAttribute('data-src', url);
       frameEl.src = url;
     }
+    $('stamp').textContent = stampOf(item);
+    $('stamp').hidden = false;
     $('caption').textContent = `${item.at} · ${index + 1} / ${frames.length}`;
     scrub.max = String(Math.max(0, frames.length - 1));
     scrub.value = String(index);
@@ -261,7 +290,6 @@
     frameEl.hidden = true;
     frameEl.removeAttribute('src');
     frameEl.removeAttribute('data-src');
-    $('stage').classList.toggle('webcam', camera === 'webcam');
     paintAligned();
     $('camPhone').setAttribute('aria-pressed', String(camera === 'phone'));
     $('camWebcam').setAttribute('aria-pressed', String(camera === 'webcam'));
@@ -273,8 +301,8 @@
     const which = camera;
     const data = await (await fetch(api() + '/frames', { cache: 'no-store' })).json();
     if (gen !== loadGen || which !== camera) return;
-    all = data.frames || [];
-    days = data.days || [];
+    all = (data.frames || []).filter((item) => inRun(item.name));
+    days = [...new Set(all.map((item) => item.day))];
     interval = data.interval_minutes || 15;
     const who = camera === 'webcam' ? '웹캠' : '아이폰';
     const current = shown();
@@ -287,8 +315,8 @@
       if (back >= 0) show(back, false);
     }
     $('lead').textContent = all.length
-      ? `${who} · ${interval}분마다 원본 ${all.length}장 · 이 화면 ${frames.length}장`
-      : `${who} 사진이 아직 없어요`;
+      ? `${who} · ${RUNS[run].name} ${labelDay(all[0].day)} ${all[0].time}부터 · ${interval}분마다 원본 ${all.length}장`
+      : `${who} · ${RUNS[run].name} 사진이 아직 없어요`;
     $('empty').textContent = `아직 저장된 ${who} 사진이 없어요. ${interval}분마다 원본 한 장을 남깁니다.`;
   }
 
@@ -296,12 +324,19 @@
     const on = aligned && camera === 'phone';
     $('camAligned').hidden = camera !== 'phone';
     $('camAligned').setAttribute('aria-pressed', String(on));
-    $('stage').classList.toggle('aligned', on);
   }
   $('camAligned').addEventListener('click', () => {
     aligned = !aligned;
     paintAligned();
     show(index, false);
+  });
+  $('oldRun').addEventListener('click', () => {
+    stop();
+    run = run === RUNS.length - 1 ? run - 1 : RUNS.length - 1;
+    $('oldRun').setAttribute('aria-pressed', String(run !== RUNS.length - 1));
+    day = undefined;
+    frames = [];
+    load().catch(() => { $('lead').textContent = '목록을 가져오지 못했어요'; });
   });
   $('camPhone').addEventListener('click', () => setCamera('phone'));
   $('camWebcam').addEventListener('click', () => setCamera('webcam'));
@@ -309,9 +344,11 @@
   $('next').addEventListener('click', () => { stop(); show(index + 1); });
   $('play').addEventListener('click', () => { if (playing) stop(); else play(); });
   scrub.addEventListener('input', () => { stop(); show(Number(scrub.value)); });
+  frameEl.addEventListener('load', () => $('stage').style.setProperty('--r', frameEl.naturalWidth / frameEl.naturalHeight));
   frameEl.addEventListener('error', () => {
     if (!frameEl.getAttribute('src')) return;
     frameEl.hidden = true;
+    $('stamp').hidden = true;
     $('empty').hidden = false;
     $('empty').textContent = aligned ? '이 사진을 맞추지 못했어요' : '이 사진을 열지 못했어요';
   });

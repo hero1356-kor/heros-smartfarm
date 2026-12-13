@@ -36,7 +36,7 @@ from light import LightController, command_runner  # noqa: E402
 from timelapse import Saver, interval_minutes, is_jpeg  # noqa: E402
 from sprout import (SproutWatch, check_runner, collect_frames, observed_stage, roi_text, save_temp_jpeg,  # noqa: E402
                     stack_runner)
-from sprout_check import DEFAULT_ROI, parse_roi  # noqa: E402
+from sprout_check import parse_roi  # noqa: E402
 from aim import Aim, Camera, locate_runner  # noqa: E402
 from dataset import Dataset  # noqa: E402
 from pot_zero import AlignedFrames, PotZero, crop_runner  # noqa: E402
@@ -87,12 +87,16 @@ SPROUT_MINUTES = int(ENV.get("FARM_SPROUT_MINUTES", "5") or "0")
 # 싹 감지를 위쪽 웹캠(ESP-CAM)으로도 한다. 같은 서버의 camera-gateway가 받는 사진을 쓴다. 주소를 비우면 끈다
 WEBCAM_SNAPSHOT_URL = ENV.get("FARM_WEBCAM_SNAPSHOT_URL", "http://127.0.0.1:8789/camera/snapshot.jpg")
 WEBCAM_STREAM_URL = ENV.get("FARM_WEBCAM_STREAM_URL", "").strip()
-WEBCAM_ROI_FIXED = ENV.get("FARM_WEBCAM_SPROUT_ROI", "")   # 적으면 화분을 스스로 찾지 않고 이 영역(또는 조준 화면 지정)을 쓴다
-WEBCAM_ROI = WEBCAM_ROI_FIXED or "0.444,0.225,0.222,0.275"    # 11/30 07시 카메라 위치의 흙 부분
+# 화분은 2개이고 두 카메라가 둘 다 본다. 이름 순서가 토양 센서(soil, soil2) 순서다
+POT_NAMES = ("왼쪽 화분(바질 1)", "오른쪽 화분(바질 2)")
+# 흙 영역의 처음 값 (12/13 카메라 위치). 조준 화면(/aim)에서 지정하면 그 값이 우선한다
+PHONE_ROIS = (ENV.get("FARM_SPROUT_ROI") or "0.275,0.784,0.17,0.052", "0.715,0.781,0.17,0.052")
+WEBCAM_ROIS = (ENV.get("FARM_WEBCAM_SPROUT_ROI") or "0.345,0.65,0.11,0.065", "0.706,0.80,0.1875,0.158")
 WEBCAM_BLOB_MIN = ENV.get("FARM_WEBCAM_BLOB_MIN", "8")       # 싹으로 칠 최소 점 수. 화분이 크게 찍히면 아래 비율로 커진다
 WEBCAM_BLOB_RATIO = "0.0003"                                 # 흙 영역 점 수 대비 (11/30 위치에서 12점. 9점이면 빛 변화에 오탐)
 IPHONE_BLOB_RATIO = "0.00027"
 SETTLING_SECONDS = 60                                        # 카메라 영역이나 기준 사진을 맞추는 동안의 확인 간격
+CAMERA_ALERT_QUIET = 600                                     # 같은 카메라의 위치 알림을 화분마다 따로 보내지 않게 묶는 시간(초)
 # 학습 자료 수집 (state/dataset). 감지·알림과 무관하며 0이면 끈다
 DATASET_ENABLED = ENV.get("FARM_DATASET", "1") != "0"
 # 꽃 확인: 몇 분마다 사진을 보고 붉은 꽃을 찾는다. 0이면 끈다. 알림은 예상일 2주 전부터만 보낸다
@@ -377,9 +381,9 @@ class Monitor(threading.Thread):
 MONITOR = None
 LIGHT = None
 TIMELAPSE = None
-SPROUT = None
-WEBCAM = None
-WEBCAM_STACK = None
+SPROUTS = []                 # 아이폰 싹 감지기, 화분 순서 (왼쪽, 오른쪽)
+WEBCAMS = []                 # 위쪽 웹캠 싹 감지기, 화분 순서
+WEBCAM_STACKS = []           # 화분별 사진 합치기. 첫째는 조준 화면과 학습 자료에도 쓴다
 AIM = None
 DATASET = None
 DATASET_QUEUE = queue.Queue()
@@ -563,12 +567,13 @@ def timelapse_loop():
         stop_event.wait(TIMELAPSE_TICK_SECONDS)
 
 
-def dataset_context(camera):
-    """자료 한 줄에 함께 적는 그때의 상태."""
-    watcher = WEBCAM if camera == "webcam" else SPROUT
+def dataset_context(camera, pot=0):
+    """자료 한 줄에 함께 적는 그때의 상태. roi는 pot번째 화분, rois는 사진에 있는 화분 전부 (왼쪽부터)."""
+    watchers = WEBCAMS if camera == "webcam" else SPROUTS
+    watcher = watchers[pot] if watchers else None
     state = watcher.status() if watcher else {}
     data = (MONITOR.latest if MONITOR else None) or {}
-    return {"roi": watcher.roi() if watcher else None, "roi_source": state.get("roi_source") or "default",
+    return {"pot": pot + 1, "roi": watcher.roi() if watcher else None, "rois": [w.roi() for w in watchers], "roi_source": state.get("roi_source") or "default",
             "baseline_at": state.get("baseline_at"), "moved": state.get("moved", 0),
             "detected_at": state.get("detected_at"), "soil_raw": data.get("soil_raw"),
             "soil_pct": data.get("soil_pct"), "light_raw": data.get("light_raw")}
@@ -580,7 +585,7 @@ def collect_slot(camera, saved):
         return
     try:
         DATASET.reference(camera, "full", saved, dataset_context(camera))
-        if camera == "webcam" and WEBCAM_STACK:
+        if camera == "webcam" and WEBCAM_STACKS:
             DATASET_QUEUE.put(camera)
     except Exception:
         log.exception("학습 자료 목록 저장 실패")
@@ -593,7 +598,7 @@ def collect_webcam_stack():
     if not frames:
         return None
     out = directory / "stack.jpg"
-    if not WEBCAM_STACK(frames, out).get("ok"):
+    if not WEBCAM_STACKS[0](frames, out).get("ok"):
         return None
     return DATASET.save("webcam", "stack", out, dataset_context("webcam"))
 
@@ -611,12 +616,12 @@ def dataset_loop():
             log.exception("웹캠 학습 자료 저장 실패")
 
 
-def candidate_collector(camera, watch):
-    """감지기가 후보를 본 사진을 그 위치와 함께 모은다. watch: sprout 또는 flower."""
+def candidate_collector(camera, watch, pot=0):
+    """감지기가 후보를 본 사진을 그 위치와 함께 모은다. watch: sprout 또는 flower. pot: 몇 번째 화분인지 (0부터)."""
     def collect(frame, result, streak):
         if DATASET is None:
             return
-        meta = dataset_context(camera)
+        meta = dataset_context(camera, pot)
         meta.update(watch=watch, streak=streak, shift=result.get("shift"), blobs=result.get("blobs"))
         DATASET.save(camera, "cand", frame, meta)
     return collect
@@ -639,9 +644,9 @@ def fetch_fresh_jpeg():
     return body if kind.startswith("image/") and is_jpeg(body) else None
 
 
-def pause(wake, watcher):
+def pause(wake, watchers):
     """다음 확인까지 기다린다. 영역을 맞추는 중이면 짧게, 조준 화면에서 저장하면 바로 깬다."""
-    seconds = min(SETTLING_SECONDS, SPROUT_MINUTES * 60) if watcher.unsettled() else SPROUT_MINUTES * 60
+    seconds = min(SETTLING_SECONDS, SPROUT_MINUTES * 60) if any(w.unsettled() for w in watchers) else SPROUT_MINUTES * 60
     wake.wait(seconds)
     wake.clear()
 
@@ -652,13 +657,14 @@ def sprout_loop():
             # 싹을 알린 뒤에도 카메라가 옮겨졌는지 보려고 계속 받는다 (싹은 더 세지 않는다)
             jpeg = fetch_fresh_jpeg()
             if jpeg:
-                result = SPROUT.check(save_temp_jpeg(STATE_DIR, jpeg), load_plant()["started_on"])
-                last = result.get("last") or {}
-                if not last.get("ok"):
-                    log.info("싹 감지 실패: %s", last.get("error"))
+                started_on = load_plant()["started_on"]
+                for name, watcher in zip(POT_NAMES, SPROUTS):       # 사진 한 장으로 화분을 차례로 본다
+                    last = watcher.check(save_temp_jpeg(watcher.directory, jpeg), started_on).get("last") or {}
+                    if not last.get("ok"):
+                        log.info("싹 감지 실패 (%s): %s", name, last.get("error"))
         except Exception:
             log.exception("싹 감지 실패")
-        pause(SPROUT_WAKE, SPROUT)
+        pause(SPROUT_WAKE, SPROUTS)
 
 
 def fetch_webcam_jpeg():
@@ -673,35 +679,34 @@ def fetch_webcam_jpeg():
 
 
 def webcam_check():
-    directory = STATE_DIR / "sprout_cam"
-    frames = collect_frames(fetch_webcam_jpeg, directory / "frames", wait=stop_event.wait)
+    """사진을 한 번 모아 화분마다 따로 합친다. 밝기와 색을 그 화분 흙에 맞추므로, 한쪽 영역을 바꿔도 다른 쪽 비교가 흔들리지 않는다."""
+    frames = collect_frames(fetch_webcam_jpeg, STATE_DIR / "sprout_cam" / "frames", wait=stop_event.wait)
     if not frames:
-        return None
-    out = directory / "sprout_last.jpg"
-    stacked = WEBCAM_STACK(frames, out)
-    if not stacked.get("ok"):
-        log.info("웹캠 싹 감지 실패: %s", stacked.get("error"))
-        return None
-    return WEBCAM.check(out, load_plant()["started_on"])
+        return
+    started_on = load_plant()["started_on"]
+    for name, watcher, stack in zip(POT_NAMES, WEBCAMS, WEBCAM_STACKS):
+        watcher.directory.mkdir(parents=True, exist_ok=True)
+        out = watcher.directory / "sprout_last.jpg"
+        stacked = stack(frames, out)
+        last = (watcher.check(out, started_on).get("last") or {}) if stacked.get("ok") else stacked
+        if not last.get("ok"):
+            log.info("웹캠 싹 감지 실패 (%s): %s", name, last.get("error"))
 
 
 def webcam_loop():
     while not stop_event.is_set():
         try:
             # 싹을 알린 뒤에도 카메라가 옮겨졌는지 보려고 계속 확인한다 (싹은 더 세지 않는다)
-            result = webcam_check()
-            last = (result or {}).get("last") or {}
-            if result and not last.get("ok"):
-                log.info("웹캠 싹 감지 실패: %s", last.get("error"))
+            webcam_check()
         except Exception:
             log.exception("웹캠 싹 감지 실패")
-        pause(WEBCAM_WAKE, WEBCAM)
+        pause(WEBCAM_WAKE, WEBCAMS)
 
 
 def webcam_preview(path):
     """조준 화면용 웹캠 사진: 세 장을 합쳐 밝혀서 보여 준다."""
     frames = collect_frames(fetch_webcam_jpeg, path.parent / "webcam_frames", count=4, minimum=1, pause=0.3)
-    return bool(frames) and WEBCAM_STACK(frames[:3], path).get("ok") is True
+    return bool(frames) and WEBCAM_STACKS[0](frames[:3], path).get("ok") is True
 
 
 def iphone_preview(path):
@@ -712,11 +717,47 @@ def iphone_preview(path):
     return True
 
 
-def camera_alert(photo_of=None):
-    """카메라 위치 알림. photo_of(): 그 카메라가 방금 찍은 사진 경로 (위치가 어떻게 바뀌었는지 보이게)."""
+def camera_alert(photo_of=None, quiet=0, clock=time.monotonic):
+    """카메라 위치 알림. photo_of(): 그 카메라가 방금 찍은 사진 경로 (위치가 어떻게 바뀌었는지 보이게).
+    한 카메라의 화분 감지기들이 함께 쓴다. quiet초 안의 다음 알림은 같은 일이므로 보내지 않는다."""
+    sent = []
+
     def send(message):
+        now = clock()
+        if sent and now - sent[-1] < quiet:
+            return
+        sent[:] = [now]
         notify("camera", message, photo=photo_of() if photo_of else None)
     return send
+
+
+def pot_watchers(directories, rois, script, extra_env, label, camera, key):
+    """한 카메라의 싹 감지기를 화분마다 하나씩 만든다. 돌려주는 값: (감지기들, 화분별 분석 환경 변수 함수들)."""
+    watchers, envs = [], []
+    tell = camera_alert(lambda: directories[0] / "sprout_last.jpg", quiet=CAMERA_ALERT_QUIET)
+    for pot, (directory, roi) in enumerate(zip(directories, rois)):
+        def env(pot=pot):
+            others = [w.roi() for n, w in enumerate(watchers) if n != pot]
+            return dict(extra_env, FARM_SPROUT_ROI=roi_text(watchers[pot].roi()),
+                        FARM_OTHER_ROI=roi_text(others[0]) if others else "")
+        envs.append(env)
+        # 싹 알림에는 알린 때의 사진(sprout_found.jpg)을, 카메라 위치 알림에는 방금 찍은 사진(sprout_last.jpg)을 붙인다
+        watchers.append(SproutWatch(directory, check_runner(IMAGE_PYTHON, script, env),
+                                    photo_alert(lambda pot=pot: watchers[pot].found), label=label.format(POT_NAMES[pot]),
+                                    default_roi=parse_roi(roi), camera=camera, camera_notify=tell,
+                                    collect=candidate_collector(key, "sprout", pot)))
+    return watchers, envs
+
+
+def first_seen(watchers):
+    """싹이 확인된 감지기의 상태. 없으면 첫 화분의 상태."""
+    states = [watcher.status() for watcher in watchers]
+    return next((state for state in states if state.get("detected_at")), states[0])
+
+
+def pot_list(watchers):
+    """화분별 상태 (왼쪽부터)."""
+    return [dict(watcher.status(), name=name) for name, watcher in zip(POT_NAMES, watchers)]
 
 
 def webcam_enabled():
@@ -753,8 +794,8 @@ def flower_loop():
 def observed_payload():
     """사진으로 확인된 상태. 웹의 식물 그림이 이것을 우선해서 쓴다."""
     plant = load_plant()
-    sprout = SPROUT.status()
-    webcam = WEBCAM.status()
+    sprout = first_seen(SPROUTS)
+    webcam = first_seen(WEBCAMS)
     flower = FLOWER.status()
     expected = expected_date(plant.get("started_on"), plant.get("preset"))
     # 그림의 "꽃"은 알림 기간에 확인된 꽃만 쓴다 (그 전의 붉은 점은 줄기·잎일 수 있다)
@@ -885,8 +926,9 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/bloom":
                 self.send_json(BLOOM.status(load_plant()))
             elif url.path == "/api/sprout":
-                self.send_json(dict(SPROUT.status(), enabled=SPROUT_MINUTES > 0, every_minutes=SPROUT_MINUTES,
-                                    webcam=dict(WEBCAM.status(), enabled=webcam_enabled())))
+                self.send_json(dict(first_seen(SPROUTS), enabled=SPROUT_MINUTES > 0, every_minutes=SPROUT_MINUTES,
+                                    pots=pot_list(SPROUTS),
+                                    webcam=dict(first_seen(WEBCAMS), enabled=webcam_enabled(), pots=pot_list(WEBCAMS))))
             else:
                 self.send_json({"error": "없는 주소예요"}, 404)
         except ValueError as exc:
@@ -1017,30 +1059,30 @@ class Handler(BaseHTTPRequestHandler):
             started = plant["started_on"] or "시작일 미정"
             notify("plant", "키우는 식물을 바꿨어요: {} ({})".format(plant["name"], started))
         if before["started_on"] != plant["started_on"]:
-            SPROUT.reset(plant["started_on"])   # 새로 심었으면 싹 감지도 처음부터
-            WEBCAM.reset(plant["started_on"])
-            FLOWER.reset(plant["started_on"])
+            for watcher in (*SPROUTS, *WEBCAMS, FLOWER):     # 새로 심었으면 싹 감지도 처음부터
+                watcher.reset(plant["started_on"])
         BLOOM.check(plant)
         return plant
 
     def post_pot_zero(self, body):
         if not isinstance(body, dict):
             raise ValueError("{\"dx\": 0, \"dy\": 0} 형식으로 보내 주세요")
-        return POTZERO.set(body.get("dx"), body.get("dy"), body.get("effective_from"), body.get("ref"))
+        return POTZERO.set(body.get("dx"), body.get("dy"), body.get("effective_from"), body.get("ref"), body.get("pots"))
 
     def post_sprout_reset(self, body):
         if body != {"confirm": True}:
             raise ValueError("{\"confirm\": true} 로 보내 주세요")
         started_on = load_plant()["started_on"]
-        WEBCAM.reset(started_on)
-        result = SPROUT.reset(started_on)
+        for watcher in (*WEBCAMS, *SPROUTS):
+            watcher.reset(started_on)
+        result = dict(first_seen(SPROUTS), pots=pot_list(SPROUTS))
         SPROUT_WAKE.set()
         WEBCAM_WAKE.set()
         return result
 
 
 def main():
-    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUT, WEBCAM, WEBCAM_STACK, BLOOM, FLOWER, AIM, DATASET, POTZERO, ALIGNED
+    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUTS, WEBCAMS, WEBCAM_STACKS, BLOOM, FLOWER, AIM, DATASET, POTZERO, ALIGNED
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     DB = db_connect()
     MONITOR = Monitor()
@@ -1058,33 +1100,14 @@ def main():
     POTZERO = PotZero(STATE_DIR / "pot_zero.json")
     ALIGNED = AlignedFrames(POTZERO, STATE_DIR / "pot_zero_aligned", crop_runner(IMAGE_PYTHON, str(HERE / "pot_crop.py")))
     script = str(HERE / "sprout_check.py")
-    phone_roi = parse_roi(ENV.get("FARM_SPROUT_ROI", "")) if ENV.get("FARM_SPROUT_ROI") else DEFAULT_ROI
-
-    def phone_env():
-        return {"FARM_SPROUT_ROI": roi_text(SPROUT.roi()), "FARM_GREEN_BLOB_RATIO": IPHONE_BLOB_RATIO}
-
-    # 싹·꽃 알림에는 알린 때의 사진(sprout_found.jpg)을, 카메라 위치 알림에는 방금 찍은 사진(sprout_last.jpg)을 붙인다
-    SPROUT = SproutWatch(STATE_DIR, check_runner(IMAGE_PYTHON, script, phone_env), photo_alert(lambda: SPROUT.found),
-                         default_roi=phone_roi, camera="아이폰 카메라",
-                         camera_notify=camera_alert(lambda: STATE_DIR / "sprout_last.jpg"),
-                         collect=candidate_collector("iphone", "sprout"))
-
-    def webcam_env():
-        return {"FARM_SPROUT_ROI": roi_text(WEBCAM.roi()), "FARM_GREEN_BLOB_MIN": WEBCAM_BLOB_MIN,
-                "FARM_GREEN_BLOB_RATIO": WEBCAM_BLOB_RATIO}
-
-    measure = locate_runner(IMAGE_PYTHON, script, webcam_env)
-
-    def webcam_locate(frame):
-        return measure(frame).get("found")
-
-    WEBCAM = SproutWatch(STATE_DIR / "sprout_cam", check_runner(IMAGE_PYTHON, script, webcam_env),
-                         photo_alert(lambda: WEBCAM.found),
-                         label="위쪽 웹캠에 싹이 난 것 같아 보여요", default_roi=parse_roi(WEBCAM_ROI),
-                         locate=None if WEBCAM_ROI_FIXED else webcam_locate, camera="위쪽 웹캠",
-                         camera_notify=camera_alert(lambda: STATE_DIR / "sprout_cam" / "sprout_last.jpg"),
-                         collect=candidate_collector("webcam", "sprout"))
-    WEBCAM_STACK = stack_runner(IMAGE_PYTHON, script, webcam_env)
+    # 왼쪽 화분은 예전 폴더를 그대로 쓰고, 오른쪽 화분은 그 안의 pot2에 둔다
+    SPROUTS, phone_envs = pot_watchers((STATE_DIR, STATE_DIR / "pot2"), PHONE_ROIS, script,
+                                       {"FARM_GREEN_BLOB_RATIO": IPHONE_BLOB_RATIO},
+                                       "{}에 싹이 난 것 같아요", "아이폰 카메라", "iphone")
+    WEBCAMS, webcam_envs = pot_watchers((STATE_DIR / "sprout_cam", STATE_DIR / "sprout_cam" / "pot2"), WEBCAM_ROIS, script,
+                                        {"FARM_GREEN_BLOB_MIN": WEBCAM_BLOB_MIN, "FARM_GREEN_BLOB_RATIO": WEBCAM_BLOB_RATIO},
+                                        "위쪽 웹캠: {}에 싹이 난 것 같아 보여요", "위쪽 웹캠", "webcam")
+    WEBCAM_STACKS = [stack_runner(IMAGE_PYTHON, script, env) for env in webcam_envs]
 
     def flower_env():
         # 꽃을 찾는 영역은 아이폰의 흙 영역에서 따라 만든다 (FARM_BLOOM_ROI를 적으면 그것을 쓴다)
@@ -1094,16 +1117,22 @@ def main():
         return env
 
     FLOWER = SproutWatch(STATE_DIR / "flower", check_runner(IMAGE_PYTHON, script, flower_env, extra_args=("--red",)),
-                         photo_alert(lambda: FLOWER.found), kind="flower", label="꽃이 핀 것 같아요", default_roi=phone_roi, camera="아이폰 카메라",
+                         photo_alert(lambda: FLOWER.found), kind="flower", label="꽃이 핀 것 같아요", default_roi=parse_roi(PHONE_ROIS[0]), camera="아이폰 카메라",
                          collect=candidate_collector("iphone", "flower"),
                          # 카메라 위치 알림은 싹 감지기가 맡는다 (같은 카메라를 두 감지기가 보니 같은 알림이 두 번 나가지 않게)
                          camera_notify=None)
 
-    phone_measure = locate_runner(IMAGE_PYTHON, script, phone_env)
-    AIM = Aim(STATE_DIR / "aim", [
-        Camera("webcam", "위쪽 웹캠", [WEBCAM], webcam_preview, measure, auto=True, wake=WEBCAM_WAKE),
-        Camera("iphone", "아이폰", [SPROUT, FLOWER], iphone_preview, phone_measure, auto=False, wake=SPROUT_WAKE),
-    ])
+    # 조준 화면은 카메라와 화분의 짝마다 하나씩이다: webcam, webcam2, iphone, iphone2 (2가 오른쪽 화분).
+    # 웹캠 자동 찾기는 화분이 하나일 때만 맞으므로 쓰지 않는다
+    cameras = []
+    for key, title, watchers, envs, preview, wake in (("webcam", "위쪽 웹캠", WEBCAMS, webcam_envs, webcam_preview, WEBCAM_WAKE),
+                                                      ("iphone", "아이폰", SPROUTS, phone_envs, iphone_preview, SPROUT_WAKE)):
+        for pot, watcher in enumerate(watchers):
+            follow = [FLOWER] if key == "iphone" and pot == 0 else []     # 꽃은 왼쪽 화분 영역을 따라간다
+            cameras.append(Camera(key + ("" if pot == 0 else str(pot + 1)), "{} · {}".format(title, POT_NAMES[pot]),
+                                  [watcher] + follow, preview, locate_runner(IMAGE_PYTHON, script, envs[pot]),
+                                  auto=False, wake=wake))
+    AIM = Aim(STATE_DIR / "aim", cameras)
     if SPROUT_MINUTES > 0:
         threading.Thread(target=sprout_loop, name="farm-sprout", daemon=True).start()
     if webcam_enabled():

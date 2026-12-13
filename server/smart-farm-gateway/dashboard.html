@@ -99,10 +99,10 @@
   .hero, .light, .card, .events ol { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
 
   /* 식물 카드: 왼쪽 사진, 오른쪽 이름·단계·지금 값·돌보는 법 (두 칸의 높이를 맞춘다) */
-  .hero { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s3); margin: var(--s2) 0 0; padding: var(--s3); }
-  .media { position: relative; aspect-ratio: 9 / 16; border-radius: var(--r-group); overflow: hidden; align-self: start;
+  .hero { display: grid; grid-template-columns: 266px minmax(0, 1fr); gap: var(--s3); margin: var(--s2) 0 0; padding: var(--s3); }
+  .media { position: relative; aspect-ratio: 3 / 4;   /* 아이폰 사진 비율. 비율이 다른 사진도 자르지 않고 다 보여 준다 */ border-radius: var(--r-group); overflow: hidden; align-self: start;
     background: radial-gradient(circle at 50% 62%, var(--clay-soft), var(--raised) 75%); }
-  .media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+  .media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
   .media .fallback { position: absolute; inset: 0; display: grid; place-items: center; }
   .media .fallback svg { width: 78%; height: auto; }
   .cam-badge, .cam-save { position: absolute; left: var(--s2); padding: 2px 8px; border-radius: 999px; max-width: calc(100% - 16px);
@@ -120,7 +120,7 @@
     border-radius: 999px; border: 1px solid var(--line); background: rgba(20, 20, 19, .72);
     color: var(--ivory); font: 600 var(--fs-xs)/1 var(--sans); cursor: pointer; }
   .guide-btn[aria-pressed="true"] { background: var(--clay-fill); border-color: var(--clay-line); color: var(--clay-text); }
-  .guide-tools { position: absolute; right: 6px; bottom: 32px; z-index: 4; display: flex; flex-direction: column;
+  .guide-tools { position: absolute; right: 6px; top: 36px; z-index: 4; display: flex; flex-direction: column;
     align-items: flex-end; gap: 4px; max-width: calc(100% - 12px); }
   .guide-err { width: max-content; max-width: 100%; padding: 2px 6px; border-radius: 8px;
     background: rgba(20, 20, 19, .72); color: var(--clay-text); font: 700 10px/1.3 var(--sans);
@@ -128,12 +128,10 @@
   .zero-btn { height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line);
     background: rgba(20, 20, 19, .72); color: var(--ivory); font: 700 10px/1 var(--sans); cursor: pointer; }
   .pot-guide { position: absolute; z-index: 2; pointer-events: none; }
-  .pot-body, .pot-rim { position: absolute; border: 2px solid var(--clay-text); box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
-  .pot-body { left: 20%; width: 52%; top: 67%; bottom: 2%; border-radius: 6% 6% 46% 46%; }
-  .pot-rim { left: 16%; width: 60%; top: 62%; height: 8%; border-radius: 50%; }
-  .pot-mid { position: absolute; left: 46%; top: 60%; height: 12%; border-left: 1px dashed var(--clay-text); }
-  .pot-tag { position: absolute; left: 16%; width: 60%; top: 56%; text-align: center;
-    color: var(--clay-text); font: 700 12px/1 var(--sans); text-shadow: 0 1px 2px #000; }
+  .pot-guide svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 1px #000); }
+  .pot-guide ellipse, .pot-guide path { fill: none; stroke: var(--clay-text); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+  .pot-guide .mid { stroke-width: 1px; stroke-dasharray: 3 3; }
+  .pot-guide text { fill: var(--clay-text); font: 700 84px/1 var(--sans); text-anchor: middle; }
 
   .info { min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
   .eyebrow { font-size: var(--fs-xs); font-weight: 600; color: var(--eyebrow); }
@@ -322,11 +320,11 @@
     .wrap { padding: var(--s2) var(--s2) 24px; }
     .mark { width: 28px; height: 28px; }
     .brand p { display: none; }
-    .hero { grid-template-columns: 128px minmax(0, 1fr); grid-template-areas: "top top" "photo readings";
+    .hero { grid-template-columns: minmax(0, 1fr) minmax(156px, 46%); grid-template-areas: "top top" "photo readings";
       gap: var(--s2); padding: var(--s2); }
     .info { display: contents; }
     .plant-top { grid-area: top; min-width: 0; }
-    .media { grid-area: photo; width: 100%; align-self: stretch; aspect-ratio: auto; min-height: 232px; }
+    .media { grid-area: photo; width: 100%; align-self: center; }
     .stats { grid-area: readings; grid-template-columns: 1fr; align-content: stretch; }
     .stats .stat, .stats .stat:nth-child(-n+3), .stats .stat:nth-child(n+4), .stats .auto { grid-column: 1 / -1; }
     .now-head, .eyebrow { display: none; }
@@ -341,7 +339,7 @@
       -webkit-appearance: none; appearance: none; }
     .guide-btn::before { content: none; }
     .guide-btn[aria-pressed="true"] { background: var(--clay); border: 0; color: transparent; }
-    .guide-tools { right: 4px; bottom: 30px; }
+    .guide-tools { right: 6px; top: 30px; }
     .guide-err { font-size: 9px; }
     .zero-btn { height: 18px; padding: 0 6px; font-size: 9px; }
     .stat { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: 4px var(--s2); }
@@ -353,8 +351,8 @@
     .stat:has(.j.ok) .v { color: var(--good); }
     .stats .auto { padding: 4px var(--s2); }
     .auto-reason { font-size: var(--fs-xs); overflow-wrap: anywhere; }
-    .auto-head { flex-wrap: wrap; row-gap: 2px; }
-    .auto-head > span { min-width: 0; overflow-wrap: anywhere; }
+    .auto-head { flex: 1 1 100%; }
+    #aMode { flex: 1; min-width: 0; line-height: 1.3; word-break: keep-all; }
     .auto-meta { display: none; }
     .light-head h2 { font-size: var(--fs-md); color: var(--ink-2); }
     .light-time { margin: 2px 0 var(--s1); }
@@ -414,10 +412,10 @@
       </div>
       <button type="button" class="guide-btn" id="guideBtn" aria-pressed="false" aria-label="화분 위치">위치</button>
       <div class="pot-guide" id="potGuide" hidden>
-        <span class="pot-mid"></span>
-        <span class="pot-body"></span>
-        <span class="pot-rim"></span>
-        <span class="pot-tag">화분</span>
+        <svg viewBox="0 0 1440 1920" preserveAspectRatio="none" aria-hidden="true">
+          <g><ellipse cx="386" cy="1436" rx="318" ry="217"/><path d="M78 1505 L242 1912 M694 1505 L562 1912"/><path class="mid" d="M386 1560 V1740"/><text x="386" y="1188">바질 1</text></g>
+          <g><ellipse cx="1029" cy="1432" rx="319" ry="214"/><path d="M722 1505 L852 1912 M1338 1505 L1166 1912"/><path class="mid" d="M1029 1560 V1740"/><text x="1029" y="1188">바질 2</text></g>
+        </svg>
       </div>
     </div>
 
@@ -1446,54 +1444,66 @@
     if (!nw || !nh) return;
     const w = host.clientWidth;
     const h = host.clientHeight;
-    const scale = Math.max(w / nw, h / nh);
+    const scale = Math.min(w / nw, h / nh);   // 사진은 잘리지 않고 다 들어간다 (object-fit: contain)
     const dw = nw * scale;
     const dh = nh * scale;
     box.style.left = ((w - dw) / 2) + 'px';
     box.style.top = ((h - dh) / 2) + 'px';
     box.style.width = dw + 'px';
     box.style.height = dh + 'px';
-    const sx = dw / nw;
-    const sy = dh / nh;
-    box.style.transform = `translate(${potZero.dx * sx}px, ${potZero.dy * sy}px)`;
+    // 그림은 1440x1920, 영점은 사진을 1080x1920으로 본 값이다
+    box.querySelectorAll('g').forEach((g, i) => g.setAttribute('transform', `translate(${potZeros[i].dx * 1440 / 1080} ${potZeros[i].dy})`));
   }
+  // 위치 선이 맞춰 둔 사진 (화분 2개, 2026-12-13). 화분마다 벽만 비교한다. pot_zero.py 의 PAIR_REF 와 같아야 한다
+  const GUIDE_REF = '20261213-133000.jpg';
+  const POT_BOXES = [   // 왼쪽부터. 사진을 1080x1920으로 본 값
+    { name: '바질 1', x: 60, y: 1560, w: 468, h: 300 },
+    { name: '바질 2', x: 540, y: 1560, w: 468, h: 300 },
+  ];
+  const ZERO_KEY = 'farm.potZero2';
   let guideOn = false;
-  let potZero = { dx: 0, dy: 0 };
+  let potZeros = POT_BOXES.map(() => ({ dx: 0, dy: 0 }));
   let lastShift = null;
   try { guideOn = localStorage.getItem('farm.potGuide') === '1'; } catch (err) { /* 저장 공간이 없어도 버튼은 동작한다 */ }
-  try {
-    const saved = JSON.parse(localStorage.getItem('farm.potZero') || '');
-    if (saved && Number.isFinite(saved.dx) && Number.isFinite(saved.dy)) potZero = { dx: saved.dx, dy: saved.dy };
-  } catch (err) { /* 영점이 없어도 07:00 기준으로 본다 */ }
+  // 이 기준 사진으로 잡은 화분별 영점만 쓴다 (화분 1개 때의 영점은 쓰지 않는다)
+  function useZeros(data) {
+    const pots = data && data.ref === GUIDE_REF && Array.isArray(data.pots) ? data.pots : [];
+    if (pots.length !== POT_BOXES.length || !pots.every((p) => p && Number.isFinite(p.dx) && Number.isFinite(p.dy))) return false;
+    potZeros = pots.map((p) => ({ dx: p.dx, dy: p.dy }));
+    return true;
+  }
+  function keepZeros() {
+    try { localStorage.setItem(ZERO_KEY, JSON.stringify({ ref: GUIDE_REF, pots: potZeros })); } catch (err) { /* 저장이 거절돼도 이번 화면에는 적용한다 */ }
+  }
+  try { useZeros(JSON.parse(localStorage.getItem(ZERO_KEY) || 'null')); } catch (err) { /* 영점이 없으면 기준 사진 위치로 본다 */ }
   // 영점은 서버에 저장한다 (/api/pot-zero). 서버에 아직 없거나 못 읽으면 이 브라우저에 남은 값을 쓴다
   function loadPotZero() {
     fetch('/api/pot-zero', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('status'))))
       .then((data) => {
-        if (!data || !data.saved || !Number.isFinite(data.dx) || !Number.isFinite(data.dy)) return;
-        potZero = { dx: data.dx, dy: data.dy };
-        try { localStorage.setItem('farm.potZero', JSON.stringify(potZero)); } catch (err2) { /* 저장 공간이 없어도 서버 값은 쓴다 */ }
+        if (!useZeros(data)) return;
+        keepZeros();
         placePotGuide();
         showShift();
       })
       .catch(() => { /* 서버를 못 읽으면 이 브라우저 값 그대로 */ });
   }
-  // 위치 선이 맞춰 둔 07:00 화면. 화분 벽만 비교한다.
-  const SHIFT_REF = '/api/timelapse/file/20261130-070000.jpg';
-  const POT_BOX = { x: 280, y: 1450, w: 540, h: 300 };
   const SHIFT_SCALE = 4;
   const SHIFT_RAD = 12;
+  const DARK = 12;   // 조명이 꺼진 사진은 재지 않는다 (켜면 벽 밝기가 약 70)
   const shiftRef = new Image();
-  let refGray = null;
+  const refGray = [];
   let shiftBusy = false;
   shiftRef.onload = () => { if (guideOn) showShift(); };
-  shiftRef.src = SHIFT_REF;
-  function grayPatch(img, box, w, h) {
+  shiftRef.src = '/api/timelapse/file/' + GUIDE_REF;
+  function grayPatch(img, box, margin, w, h) {
+    const sx = img.naturalWidth / 1080;
+    const sy = img.naturalHeight / 1920;
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, box.x, box.y, box.w, box.h, 0, 0, w, h);
+    ctx.drawImage(img, (box.x - margin) * sx, (box.y - margin) * sy, (box.w + margin * 2) * sx, (box.h + margin * 2) * sy, 0, 0, w, h);
     const src = ctx.getImageData(0, 0, w, h).data;
     const data = new Uint8Array(w * h);
     for (let i = 0, p = 0; i < data.length; i += 1, p += 4) {
@@ -1501,33 +1511,26 @@
     }
     return { data, w, h };
   }
-  function scaledBox(img, margin) {
-    const sx = img.naturalWidth / 1080;
-    const sy = img.naturalHeight / 1920;
-    return {
-      x: POT_BOX.x * sx - margin,
-      y: POT_BOX.y * sy - margin,
-      w: POT_BOX.w * sx + margin * 2,
-      h: POT_BOX.h * sy + margin * 2,
-    };
-  }
-  function measureShift(img) {
-    const tw = Math.round(POT_BOX.w / SHIFT_SCALE);
-    const th = Math.round(POT_BOX.h / SHIFT_SCALE);
+  // 화분 하나가 기준 사진에서 얼마나 옮겨졌는지. 어두우면 null
+  function measureShift(img, index) {
+    const pot = POT_BOXES[index];
+    const tw = Math.round(pot.w / SHIFT_SCALE);
+    const th = Math.round(pot.h / SHIFT_SCALE);
     // 검색 끝이면 한 칸만 더 본다. 밖이 더 안 비슷하면 그 끝을 그대로 쓴다.
     const look = SHIFT_RAD + 1;
-    const margin = look * SHIFT_SCALE;
-    if (!refGray) refGray = grayPatch(shiftRef, scaledBox(shiftRef, 0), tw, th);
-    const cur = grayPatch(img, scaledBox(img, margin), tw + look * 2, th + look * 2);
+    if (!refGray[index]) refGray[index] = grayPatch(shiftRef, pot, 0, tw, th);
+    const ref = refGray[index];
+    const cur = grayPatch(img, pot, look * SHIFT_SCALE, tw + look * 2, th + look * 2);
+    if (cur.data.reduce((sum, v) => sum + v, 0) / cur.data.length < DARK) return null;
     let best = null;
     for (let dy = -look; dy <= look; dy += 1) {
       for (let dx = -look; dx <= look; dx += 1) {
         let acc = 0;
-        for (let y = 0; y < refGray.h; y += 1) {
-          const rb = y * refGray.w;
+        for (let y = 0; y < ref.h; y += 1) {
+          const rb = y * ref.w;
           const cb = (y + look + dy) * cur.w + (look + dx);
-          for (let x = 0; x < refGray.w; x += 1) {
-            const diff = refGray.data[rb + x] - cur.data[cb + x];
+          for (let x = 0; x < ref.w; x += 1) {
+            const diff = ref.data[rb + x] - cur.data[cb + x];
             acc += diff * diff;
           }
         }
@@ -1539,12 +1542,16 @@
     const dy = Math.max(-SHIFT_RAD, Math.min(SHIFT_RAD, best.dy));
     return { dx: dx * SHIFT_SCALE, dy: dy * SHIFT_SCALE, edge };
   }
-  function shiftLabel(dx, dy, edge) {
-    const x = Math.round(dx);
-    const y = Math.round(dy);
-    const h = x === 0 ? '좌우 0px' : `${x > 0 ? '오른쪽' : '왼쪽'} ${Math.abs(x)}px`;
-    const v = y === 0 ? '상하 0px' : `${y > 0 ? '아래' : '위'} ${Math.abs(y)}px`;
-    return edge ? `${h} / ${v}\n더 큼` : `${h} / ${v}`;
+  // 화분마다 한 줄. 숫자는 실제 사진의 px
+  function shiftText(shifts) {
+    const img = $('camImg');
+    return shifts.map((s, i) => {
+      const x = Math.round((s.dx - potZeros[i].dx) * img.naturalWidth / 1080);
+      const y = Math.round((s.dy - potZeros[i].dy) * img.naturalHeight / 1920);
+      const h = x === 0 ? '좌우 0px' : `${x > 0 ? '오른쪽' : '왼쪽'} ${Math.abs(x)}px`;
+      const v = y === 0 ? '상하 0px' : `${y > 0 ? '아래' : '위'} ${Math.abs(y)}px`;
+      return `${POT_BOXES[i].name} ${h} / ${v}${s.edge ? ' 더 큼' : ''}`;
+    }).join('\n');
   }
   function showShift() {
     const err = $('guideErr');
@@ -1554,10 +1561,12 @@
     if (shiftBusy) return;
     if (!shiftRef.complete || !shiftRef.naturalWidth) { err.textContent = '기준 불러오는 중'; return; }
     shiftBusy = true;
+    lastShift = null;
     try {
-      const found = measureShift(img);
+      const found = POT_BOXES.map((pot, i) => measureShift(img, i));
+      if (found.includes(null)) { err.textContent = '어두워서 못 재요'; return; }
       lastShift = found;
-      err.textContent = shiftLabel(found.dx - potZero.dx, found.dy - potZero.dy, found.edge);
+      err.textContent = shiftText(found);
     } catch (err2) {
       err.textContent = '오차를 못 재었어요';
     } finally {
@@ -1567,17 +1576,18 @@
   function setPotZero() {
     const err = $('guideErr');
     if (!lastShift) { err.textContent = '오차를 아직 못 재었어요'; return; }
-    if (lastShift.edge) { err.textContent = '범위 밖이라 영점을 못 잡아요'; return; }
-    potZero = { dx: lastShift.dx, dy: lastShift.dy };
-    try { localStorage.setItem('farm.potZero', JSON.stringify(potZero)); } catch (err2) { /* 저장이 거절돼도 이번 화면에는 적용한다 */ }
+    if (lastShift.some((s) => s.edge)) { err.textContent = '범위 밖이라 영점을 못 잡아요'; return; }
+    potZeros = lastShift.map((s) => ({ dx: s.dx, dy: s.dy }));
+    keepZeros();
     placePotGuide();
-    const zeroText = shiftLabel(0, 0, false);
+    const zeroText = shiftText(lastShift);
     err.textContent = zeroText;
-    // 서버에도 남긴다. 그래야 다른 화면에서도, 사진을 맞출 때도 같은 위치를 쓴다
+    // 서버에도 남긴다. 그래야 다른 화면에서도, 사진을 맞출 때도 같은 위치를 쓴다. dx, dy 는 두 화분의 가운데 값이다
+    const middle = (key) => Math.round(potZeros.reduce((sum, p) => sum + p[key], 0) / potZeros.length);
     fetch('/api/pot-zero', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(potZero),
+      body: JSON.stringify({ dx: middle('dx'), dy: middle('dy'), ref: GUIDE_REF, pots: potZeros }),
     })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('status'))))
       .then(() => { err.textContent = zeroText + '\n서버에 저장'; })
