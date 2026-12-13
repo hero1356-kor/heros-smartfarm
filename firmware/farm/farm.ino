@@ -38,7 +38,7 @@
  *   - secrets.h에 OTA_PASSWORD를 적으면 다음 업로드부터 Wi-Fi로 올릴 수 있다
  *
  * LCD(1602, 4비트 연결)에는 2초마다 온습도, 밝기, 토양 %, 상태(OK, LOW 물 부족, ERR 잠김), 시각을 보여 준다.
- * RGB LED: 초록 정상, 노랑 판단 못 함 (토양 센서 없음, 시각 모름), 빨강 물 부족이나 잠김, 파랑 급수.
+ * RGB LED: 초록 정상, 노랑 판단 못 함 (토양 센서 없음, 시각 모름), 빨강 물 부족, 잠김, 흙 마름, 파랑 급수.
  * LCD 라이브러리 없이 직접 구동한다 (라이브러리 설치가 필요 없게).
  *
  * 주의: 펌프는 물에 잠긴 상태에서만 작동시키고, 노즐은 빈 컵을 향하게 한다.
@@ -62,6 +62,8 @@
 
 // ---------- 핀 (wiring.md와 동일) ----------
 const int PIN_SOIL        = 34;
+// 두 번째 화분(바질) 토양 센서. 보드의 SN 핀 = GPIO39 (ADC1, 입력 전용, 부팅 핀 아님). 자동 급수는 첫 화분(PIN_SOIL)만 본다
+const int PIN_SOIL2       = 39;
 const int PIN_LIGHT       = 35;
 const int PIN_WATER_SIG   = 32;
 const int PIN_WATER_POWER = 27;
@@ -70,6 +72,8 @@ const int PIN_PUMP_IB     = 26;
 const int PIN_LED_R       = 18;
 const int PIN_LED_G       = 19;
 const int PIN_LED_B       = 23;
+// 상태 LED 밝기 (0~255). 켤 때 이 세기로 PWM을 낸다. 1은 약 0.4%로 거의 꺼진 것처럼 보인다. 보이게 하려면 4~12로 올린다
+const int LED_LEVEL       = 1;
 // LCD 1602 (RW는 GND에 연결)
 const int PIN_LCD_RS      = 13;
 const int PIN_LCD_E       = 14;
@@ -120,6 +124,11 @@ const int RESPONSE_MIN_RISE_PCT = 3;    // 토양 수분이 이만큼 이상 올
 const int NO_RESPONSE_LIMIT     = 3;    // 연속 이 횟수만큼 반응이 없으면 잠근다
 const unsigned long AUTO_PULSE_MS = 1000;  // 1회 펌프 작동 시간 (4단계 펌프 시험에서 정한다)
 
+// 바질(두 번째 화분) 토양 보정. 센서를 달기 전까지는 첫 화분과 같은 값을 임시로 쓴다.
+// TODO: 센서를 달고 마른 공기 값(SOIL2_DRY_RAW)과 물 컵에 담근 값(SOIL2_WET_RAW)을 실측해서 바꾼다 (wiring.md 참고)
+const int SOIL2_DRY_RAW = 2490;
+const int SOIL2_WET_RAW = 950;
+
 // 마른 값, 젖은 값은 토양 센서가 오면 k d, k w로 다시 잰다. 1회 4mL, 하루 15mL는 시작값
 FarmSettings farm = {2490, 950, 35, 4, 15, 30, 10};   // 토양 보정 11/29 화분 실측: 물 주기 전 2490, 준 뒤 950
 Preferences prefs;
@@ -132,6 +141,7 @@ bool locked = false;
 String lockReason = "";
 int fakeSoil = 0;             // 0이 아니면 이 값을 토양 값으로 쓴다 (시험용, 저장 안 함)
 int lastSoilRaw = 0;
+int lastSoil2Raw = 0;         // 바질 화분 토양 값. 기록과 표시용이고 급수 판단에는 쓰지 않는다
 FarmVerdict lastVerdict = {Decision::Wait, "starting", "준비 중", -1};
 unsigned long lastControl = 0;
 bool responsePending = false;
@@ -163,16 +173,18 @@ bool climateFresh() {
 }
 
 // ---------- 출력 ----------
+// 밝기는 analogWrite(PWM)로 낮춘다. digitalWrite는 켜짐/꺼짐뿐이라 너무 밝다
 void setLed(bool r, bool g, bool b) {
-  digitalWrite(PIN_LED_R, r ? HIGH : LOW);
-  digitalWrite(PIN_LED_G, g ? HIGH : LOW);
-  digitalWrite(PIN_LED_B, b ? HIGH : LOW);
+  analogWrite(PIN_LED_R, r ? LED_LEVEL : 0);
+  analogWrite(PIN_LED_G, g ? LED_LEVEL : 0);
+  analogWrite(PIN_LED_B, b ? LED_LEVEL : 0);
 }
 
 void showStatusLed() {
   if (locked || waterLow) setLed(true, false, false);               // 빨강: 잠김, 물 부족
   else if (lastVerdict.decision == Decision::Stop || !timeReady())
     setLed(true, true, false);                                       // 노랑: 판단 못 함
+  else if (lastVerdict.decision == Decision::Water) setLed(true, false, false);  // 빨강: 흙이 말라 물을 줘야 함
   else setLed(false, true, false);                                   // 초록: 정상
 }
 
@@ -303,14 +315,30 @@ int readSoil() {
   return lastSoilRaw;
 }
 
+// 바질 토양 값. 급수 판단에는 쓰지 않는다
+int readSoil2() {
+  lastSoil2Raw = readAveraged(PIN_SOIL2);
+  return lastSoil2Raw;
+}
+
+// 바질 토양 %. 보정 범위에서 크게 벗어나면(센서 없음, 선 빠짐) -1
+int soil2Percent(int raw) {
+  FarmSettings s = farm;
+  s.soilDryRaw = SOIL2_DRY_RAW;
+  s.soilWetRaw = SOIL2_WET_RAW;
+  return soilPercent(s, raw);
+}
+
 void printSensors() {
   int soil  = readSoil();
+  int soil2 = readSoil2();
   int light = readAveraged(PIN_LIGHT);
   int water = readWater();
   lastLight = light;
   updateWaterState(water);
   lastWaterRead = millis();
   Serial.print("soil=");   Serial.print(soil);
+  Serial.print(" soil2=");  Serial.print(soil2);
   Serial.print(" light="); Serial.print(light);
   Serial.print(" water="); Serial.println(water);
 }
@@ -535,6 +563,7 @@ void controlLoop() {
   lastControl = millis();
   rollDay();
   int raw = readSoil();
+  readSoil2();   // 바질 값도 1분마다 갱신 (판단에는 안 씀)
   checkResponse(soilPercent(farm, raw));
   FarmInputs in;
   in.uptimeS = millis() / 1000;
@@ -647,6 +676,10 @@ void handleApiData() {
   j += ",\"soil_pct\":" + (soilOk ? String(lastVerdict.soilPct) : String("null"));
   j += String(",\"soil_ok\":") + (soilOk ? "true" : "false");
   j += String(",\"soil_simulated\":") + (fakeSoil ? "true" : "false");
+  int soil2Pct = soil2Percent(lastSoil2Raw);   // 바질(두 번째 화분). 첫 화분과 따로 보정한다
+  j += ",\"soil2_raw\":" + String(lastSoil2Raw);
+  j += ",\"soil2_pct\":" + (soil2Pct >= 0 ? String(soil2Pct) : String("null"));
+  j += String(",\"soil2_ok\":") + (soil2Pct >= 0 ? "true" : "false");
   j += ",\"temp_c\":" + (fresh ? String(climateTemp, 1) : String("null"));
   j += ",\"humidity_pct\":" + (fresh ? String(climateHum, 1) : String("null"));
   j += String(",\"climate_ok\":") + (fresh ? "true" : "false");
@@ -746,6 +779,7 @@ void printHelp() {
 
 void testLed() {
   Serial.println("빨강"); setLed(true, false, false); delay(700);
+  Serial.println("노랑"); setLed(true, true, false); delay(700);
   Serial.println("초록"); setLed(false, true, false); delay(700);
   Serial.println("파랑"); setLed(false, false, true); delay(700);
   showStatusLed();
@@ -868,6 +902,7 @@ void setup() {
 
   lastLight = readAveraged(PIN_LIGHT);
   readSoil();
+  readSoil2();
   lastVerdict.soilPct = soilPercent(farm, lastSoilRaw);
   updateWaterState(readWater());
   lastWaterRead = millis();

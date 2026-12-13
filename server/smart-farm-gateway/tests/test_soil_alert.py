@@ -38,6 +38,7 @@ class SoilAlertTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         kind, message, telegram = self.sent[0]
         self.assertEqual((kind, telegram), ("soil", True))
+        self.assertIn("바질 1 흙이 말랐어요", message)
         self.assertIn("직접 물을 주세요", message)
 
     def test_recovers_only_above_margin(self):
@@ -46,7 +47,7 @@ class SoilAlertTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.feed(60, 60)
         self.assertEqual(len(self.sent), 2)
-        self.assertIn("다시 촉촉", self.sent[1][1])
+        self.assertIn("바질 1 흙이 다시 촉촉", self.sent[1][1])
 
     def test_one_spike_is_ignored(self):
         self.feed(80, 20, 80, 20, 80)
