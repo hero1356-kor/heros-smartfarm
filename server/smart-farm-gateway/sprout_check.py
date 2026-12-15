@@ -23,6 +23,9 @@ Pillow가 있는 파이썬으로 실행한다 (게이트웨이 자체는 표준 
   (11/29 실측: 조명 켠 화분 안쪽 최댓값 -8, 사진 전체 최댓값 13)
 - 새 초록 점: 기준 사진의 같은 자리보다 DIFF_MIN 이상 더 초록이다 (처음부터 초록이던 것은 뺀다)
 - 서로 붙은 새 초록 점을 한 덩어리로 묶고, BLOB_MIN 점보다 작은 덩어리는 잡음으로 버린다
+- 옅은 새싹 기준(FARM_SPROUT_PALE=1, 아이폰 카메라): 갓 올라온 싹은 연노랑이라 G가 R보다 크지 않다. 그래서
+  G - B가 PALE_MIN 이상이고 G - R이 PALE_RED 이상이며 밝기가 PALE_BRIGHT 이상인 점을 센다 (갈색 흙은 R이 커서, 펄라이트는
+  G - B가 작아서 빠진다). 덩어리는 BLOB_MIN["pale"] 점부터. 12/13~14 아이폰 사진으로 맞췄다 (다른 곳 오탐 0)
 - 화분이나 카메라가 조금 움직여도 되게, 화분 둘레를 기준 사진과 맞춰 본 뒤(최대 ±MAX_SHIFT 비율) 타원을 그만큼 옮긴다.
   조명 아래에서 흙과 뒤쪽 검은 천의 색이 거의 같아 색으로 화분을 찾을 수는 없다. 대신 밝은 화분 테두리와 벽이 맞춰 보는 기준이 된다
 """
@@ -40,6 +43,12 @@ FLOWER_SAT_MIN = 40                          # 꽃: 채도(%) 이상. 아래 색
 FLOWER_VALUE_MIN = 0.30
 FLOWER_HUE = (290, 6)                        # 색상(도): 290~360과 0~6. 7~20(갈색 흙, 붉은 줄기)은 뺀다
 DIFF_MIN = 15
+PALE_MIN = 10                                # 옅은 새싹: G - B
+PALE_RED = -8                                # 옅은 새싹: G - R이 이보다 작으면 갈색(흙, 코코넛 섬유)
+PALE_BRIGHT = 60                             # 옅은 새싹: 이보다 어두운 점은 보지 않는다
+PALE_DIFF = 12                               # 옅은 새싹: 기준 사진보다 이만큼 더 노르스름하다
+MARK_COLOR = (255, 140, 80)                  # 알림 사진에 치는 원
+MARK_RADIUS = 0.024                          # 원 반지름 (사진 긴 변 대비). 싹은 몇 px라 둘레에 넉넉히 친다
 RAW_BRIGHT_MIN = 18                          # 웹캠 합치기: 원래 화분 밝기가 이보다 낮으면 조명이 꺼진 것
 TARGET_BRIGHT = 70                           # 합친 사진의 화분 밝기 목표 (아이폰 사진과 비슷하게)
 MAX_GAIN = 3.0
@@ -50,7 +59,7 @@ STATIC_HUE = (270, 20)                       # 230으로 넓히면 보랏빛 조
 STATIC_SAT_MIN = 0.25
 STATIC_VALUE_MIN = 0.22
 STATIC_GROW = 2
-BLOB_MIN = {"green": 4, "red": 20}           # 1/3 크기 기준 점 수. 꽃은 2~3cm라 원본 수백 점이므로 크게 잡는다
+BLOB_MIN = {"green": 4, "pale": 2, "red": 20}          # 1/3 크기 기준 점 수. 꽃은 2~3cm라 원본 수백 점이므로 크게 잡는다
 DEFAULT_ROI = (0.468, 0.706, 0.278, 0.073)   # 11/29 20:45 카메라 위치 기준, 화분 테두리까지 넉넉히
 BLOOM_ROI = (0.468, 0.461, 0.315, 0.253)     # 화분 위 식물 전체 (y 약 400~1372px, 1080x1920 기준). 맨 위 조명 빛 번짐은 뺀다
 CENTER_RADIUS = 0.4                          # 타원 반지름 대비 이 안쪽은 "중앙"
@@ -63,6 +72,18 @@ MAX_SHIFT = 0.09                             # 맞춰 볼 이동 범위 (사진 
 MATCH_MIN = 0.90
 SHIFT_LIMIT = 0.01
 MATCH_SIDE = 128
+
+
+PALE_SETTINGS = ("PALE_MIN", "PALE_RED", "PALE_BRIGHT", "PALE_DIFF")   # FARM_PALE_MIN처럼 카메라·화분마다 바꿀 수 있다
+
+
+def pale_overrides(env):
+    """환경 변수로 받은 옅은 새싹 기준. 흙 색과 노이즈가 카메라·화분마다 달라 값이 다르다."""
+    for name in PALE_SETTINGS:
+        if env.get("FARM_" + name):
+            globals()[name] = int(env["FARM_" + name])
+    if env.get("FARM_PALE_BLOB_MIN"):
+        BLOB_MIN["pale"] = int(env["FARM_PALE_BLOB_MIN"])
 
 
 def parse_roi(text):
@@ -141,6 +162,7 @@ def flower_score(r, g, b):
 
 SCORES = {
     "green": lambda r, g, b: g - max(r, b),   # 초록 정도
+    "pale": lambda r, g, b: max(0, g - b) if g - r >= PALE_RED else 0,   # 연두~연노랑 정도
     "red": flower_score,                       # 꽃 색 (빨강~분홍~자홍)
 }
 
@@ -242,7 +264,9 @@ def scene_match(frame, baseline, shift, exclude):
 
 def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, other=None):
     """anchor: 위치를 맞출 때 쓸 영역 (꽃은 화분 테두리). 없으면 roi로 맞춘다. other: 같은 사진에 있는 다른 화분의 흙."""
-    threshold = FLOWER_SAT_MIN if mode == "red" else GREEN_MIN
+    threshold = {"red": FLOWER_SAT_MIN, "pale": PALE_MIN}.get(mode, GREEN_MIN)
+    diff = PALE_DIFF if mode == "pale" else DIFF_MIN
+    floor = PALE_BRIGHT if mode == "pale" else 0
     shift_x = shift_y = 0
     if baseline is not None:
         shift_x, shift_y = find_shift(frame, baseline, anchor or roi)
@@ -253,7 +277,7 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
         raise ValueError("화분 영역이 사진 밖이에요")
     before = excess_map(baseline, roi, mode) if baseline is not None else {}
     sx, sy = round(shift_x / SCALE), round(shift_y / SCALE)
-    hits = [p for p, (ex, _, _, _) in now.items() if ex >= threshold]
+    hits = [p for p, (ex, bright, _, _) in now.items() if ex >= threshold and bright >= floor]
 
     if mode == "red":
         # 꽃: 기준 사진에서 이미 꽃 색이던 자리(분홍 포스터, 붉은 전선)와 바로 옆은 보지 않는다.
@@ -266,16 +290,16 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
                 return True
             old = before.get((p[0] - sx, p[1] - sy))
             # 기준 사진에 짝이 없는 점(사진이나 타원 가장자리)은 비교할 수 없으니 세지 않는다 (11/30 웹캠: 화분이 사진 위쪽에 걸쳐 오탐)
-            return old is not None and now[p][0] - old[0] >= DIFF_MIN
+            return old is not None and now[p][0] - old[0] >= diff
         new = [p for p in hits if is_new(p)]
     smallest = BLOB_MIN[mode]
-    if blob_ratio and mode == "green":                # 화분이 크게 찍히면 싹도 크게 찍힌다
+    if blob_ratio and mode != "red":                # 화분이 크게 찍히면 싹도 크게 찍힌다
         smallest = max(smallest, round(blob_ratio * len(now)))
     match = None
     moved_camera = False
     if baseline is not None:
         soil = anchor or roi
-        exclude = [soil] if mode == "green" else [soil, roi]
+        exclude = [soil, roi] if mode == "red" else [soil]
         if other:
             exclude.append(other)
         # 화분에 맞춘 이동으로 장면이 맞으면 카메라가 조금 움직인 것, 이동 없이 맞으면 화분만 밀린 것.
@@ -350,6 +374,21 @@ def stack(paths, out, roi):
     return {"ok": True, "frames": len(frames), "raw_bright": round(raw), "gain": round(gain, 2)}
 
 
+def mark(path, out, boxes):
+    """알림에 붙일 사진: 감지한 자리(지금 사진의 상자, px)마다 원을 쳐서 out에 저장한다."""
+    from PIL import Image, ImageDraw
+    image = Image.open(path).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    side = max(image.size)
+    for x0, y0, x1, y1 in boxes:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        radius = max(side * MARK_RADIUS, max(x1 - x0, y1 - y0))
+        draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), outline=MARK_COLOR,
+                     width=max(3, round(side * 0.0035)))
+    image.save(out, "JPEG", quality=92)
+    return {"ok": True, "marks": len(boxes)}
+
+
 def sharpness(image, roi):
     """화분 둘레의 선명도(초점). 같은 구도에서 클수록 또렷하다."""
     from PIL import ImageFilter, ImageStat
@@ -393,7 +432,19 @@ def main():
             result = {"ok": False, "error": "{}: {}".format(exc.__class__.__name__, exc)[:200]}
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result["ok"] else 1
-    mode = "red" if "--red" in args else "green"
+    pale = os.environ.get("FARM_SPROUT_PALE") == "1"
+    if args[:1] == ["--mark"]:
+        try:
+            if len(args) < 4:
+                raise ValueError("사용: sprout_check.py --mark <결과.jpg> <사진.jpg> <x0,y0,x1,y1> ...")
+            result = mark(args[2], args[1], [[float(v) for v in box.split(",")] for box in args[3:]])
+        except ImportError:
+            result = {"ok": False, "error": "Pillow가 없어요. FARM_IMAGE_PYTHON에 Pillow가 있는 파이썬을 지정해 주세요"}
+        except Exception as exc:
+            result = {"ok": False, "error": "{}: {}".format(exc.__class__.__name__, exc)[:200]}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+    mode = "red" if "--red" in args else "pale" if pale else "green"
     args = [a for a in args if a != "--red"]
     try:
         from PIL import Image
@@ -406,6 +457,7 @@ def main():
             roi = parse_roi(os.environ["FARM_BLOOM_ROI"]) if os.environ.get("FARM_BLOOM_ROI") else bloom_from_soil(soil)
         else:
             roi = soil
+        pale_overrides(os.environ)
         ratio = float(os.environ["FARM_GREEN_BLOB_RATIO"]) if os.environ.get("FARM_GREEN_BLOB_RATIO") else None
         frame = Image.open(args[0]).convert("RGB")
         baseline = None

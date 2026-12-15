@@ -394,6 +394,98 @@ class WeekRuleTest(unittest.TestCase):
         self.assertEqual([r["on"] for r in again["rules"]], ["06:00", "08:00"])
 
 
+class WakeHoldTest(unittest.TestCase):
+    """음성으로 정한 기상 시각. 그 날의 켜는 시각만 바꾸고 끄는 시각은 그대로다."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.schedule = light.validate_schedule(WEEK)
+
+    def at(self, hhmm, day):
+        fake = Fake()
+        fake.set_time(hhmm, day=day)
+        return fake.dt
+
+    def test_six_follows_the_spoken_time_and_earlier_times_move_back(self):
+        monday = "2026-11-30"  # 월요일, 평일 06:00
+        self.assertEqual(light.shift_on_time("06:00", "08:00"), "08:00")
+        self.assertEqual(light.shift_on_time("06:00", "05:00"), "05:00")
+        self.assertEqual(light.shift_on_time("07:00", "08:00"), "08:00")
+        self.assertEqual(light.shift_on_time("09:00", "08:00"), "09:00")
+        self.assertEqual(light.shift_on_time("07:00", "05:00"), "07:00")
+        hold = {"date": monday, "on": "08:00"}
+        self.assertFalse(light.is_on_when(self.schedule, self.at("07:59", 30), hold))
+        self.assertTrue(light.is_on_when(self.schedule, self.at("08:00", 30), hold))
+        self.assertTrue(light.is_on_when(self.schedule, self.at("06:00", 31), hold))  # 화요일은 그대로 06:00
+        early = {"date": monday, "on": "05:00"}
+        self.assertTrue(light.is_on_when(self.schedule, self.at("05:00", 30), early))
+        self.assertFalse(light.is_on_when(self.schedule, self.at("04:59", 30), early))
+
+    def test_later_weekend_on_time_stays_when_wake_is_earlier(self):
+        saturday = "2026-11-28"
+        earlier = {"date": saturday, "on": "07:00"}
+        self.assertFalse(light.is_on_when(self.schedule, self.at("07:30", 28), earlier))
+        self.assertTrue(light.is_on_when(self.schedule, self.at("08:00", 28), earlier))
+        later = {"date": saturday, "on": "09:00"}
+        self.assertFalse(light.is_on_when(self.schedule, self.at("08:30", 28), later))
+        self.assertTrue(light.is_on_when(self.schedule, self.at("09:00", 28), later))
+
+    def test_next_change_uses_the_held_morning(self):
+        fake = Fake()
+        fake.set_time("23:00", day=29)  # 일요일 밤
+        self.assertEqual(
+            light.next_change(self.schedule, fake.dt, {"date": "2026-11-30", "on": "08:00"}),
+            {"at": "08:00", "on": True, "day": 1, "in_days": 1},
+        )
+
+    def test_setting_tomorrow_does_not_switch_the_plug_tonight(self):
+        fake = Fake("23:00", plug_on=False)
+        fake.set_time("23:00", day=29)
+        ctrl = fake.controller(self.tmp.name, )
+        ctrl.hold_path = Path(self.tmp.name) / "light-wake.json"
+        ctrl.set_schedule(WEEK)
+        fake.calls.clear()
+        result = ctrl.set_wake_hold({"date": "2026-11-30", "on": "08:00"})
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(result["light_on"], "08:00")
+        self.assertEqual(result["wake_hold"], {"date": "2026-11-30", "on": "08:00"})
+        fake.set_time("06:00", day=30)
+        fake.mono += 15
+        ctrl.tick()
+        self.assertFalse(fake.on)
+        fake.set_time("08:00", day=30)
+        fake.mono += 15
+        ctrl.tick()
+        self.assertTrue(fake.on)
+        self.assertIn("조명을 켰어요 (예약 08:00)", [item[1] for item in fake.alerts])
+
+    def test_clear_before_morning_restores_the_weekday_time(self):
+        fake = Fake("23:00", plug_on=False)
+        fake.set_time("23:00", day=29)
+        ctrl = fake.controller(self.tmp.name)
+        ctrl.set_schedule(WEEK)
+        ctrl.set_wake_hold({"date": "2026-11-30", "on": "08:00"})
+        ctrl.set_wake_hold({"clear": True})
+        self.assertIsNone(ctrl.hold)
+        self.assertTrue(light.is_on_when(ctrl.schedule, self.at("06:00", 30), ctrl.hold))
+
+    def test_hold_survives_a_new_controller(self):
+        fake = Fake("23:00")
+        fake.set_time("23:00", day=29)
+        first = light.LightController(
+            Path(self.tmp.name) / "light.json", fake.runner, fake.notify, True,
+            now=lambda: fake.dt, clock=lambda: fake.mono, hold_path=Path(self.tmp.name) / "light-wake.json",
+        )
+        first.set_schedule(WEEK)
+        first.set_wake_hold({"date": "2026-11-30", "on": "08:00"})
+        again = light.LightController(
+            Path(self.tmp.name) / "light.json", fake.runner, fake.notify, True,
+            now=lambda: fake.dt, clock=lambda: fake.mono, hold_path=Path(self.tmp.name) / "light-wake.json",
+        )
+        self.assertEqual(again.hold, {"date": "2026-11-30", "on": "08:00"})
+
+
 class PlugProgramTest(unittest.TestCase):
     def run_plug(self, env, *args):
         done = subprocess.run([sys.executable, str(HERE.parent / "tapo_plug.py"), *args], capture_output=True,

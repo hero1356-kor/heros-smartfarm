@@ -43,7 +43,16 @@ class TwoPotWatchTest(unittest.TestCase):
             return run
 
         self.sent = []
+        self.marked = []
+
+        def marker(python, script):
+            def draw(photo, out, boxes):
+                self.marked.append((photo, boxes))
+                return True
+            return draw
+
         for patch in (mock.patch.object(gateway, "check_runner", runner),
+                      mock.patch.object(gateway, "mark_runner", marker),
                       mock.patch.object(gateway, "notify", lambda kind, message, telegram=True, photo=None:
                                         self.sent.append((kind, message, photo)))):
             patch.start()
@@ -78,6 +87,31 @@ class TwoPotWatchTest(unittest.TestCase):
         self.check(3)
         self.assertEqual(len(self.sent), 2)
         self.assertIn("왼쪽 화분(바질 1)", self.sent[1][1])
+
+    def test_each_pot_can_have_its_own_values(self):
+        _, envs = gateway.pot_watchers((self.dir / "c", self.dir / "c" / "pot2"), ROIS, "script", {"X": "1", "Y": "0"},
+                                       "{}", "위쪽 웹캠", "webcam", pot_env=({"Y": "left"}, {"Y": "right"}))
+        self.assertEqual([(env()["X"], env()["Y"]) for env in envs], [("1", "left"), ("1", "right")])
+
+    def test_watch_gets_spots_per_pot(self):
+        self.check()
+        found = result(green=True)
+        found["blobs"][0].update(box=[30, 40, 36, 48], at=[0.2, 0.4, 0.3, 0.6])
+        self.next[self.keys[1]] = found
+        self.check(3)
+        pots = gateway.sprout_marks(self.watchers)
+        self.assertEqual([pot["marks"] for pot in pots], [[], [[0.25, 0.5]]])
+        self.assertIsNone(pots[0]["detected_at"])
+        self.assertTrue(pots[1]["detected_at"])
+
+    def test_alert_photo_has_the_spot_circled(self):
+        self.check()
+        found = result(green=True)
+        found["blobs"][0]["box"] = [30, 40, 36, 48]
+        self.next[self.keys[1]] = found
+        self.check(3)
+        self.assertEqual(self.marked, [(self.watchers[1].found, [[30, 40, 36, 48]])])
+        self.assertEqual(self.sent[-1][2], self.watchers[1].directory / "sprout_marked.jpg")
 
     def test_first_seen_and_list(self):
         self.check()

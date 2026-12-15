@@ -155,6 +155,8 @@
   .stats .stat:nth-child(-n+3) { grid-column: span 2; }
   .stats .stat:nth-child(n+4) { grid-column: span 3; }
   .stats.six .stat:nth-child(n+4) { grid-column: span 2; }   /* 바질 2 카드가 켜지면 3칸씩 두 줄 */
+  .stats.no-water.six .stat:nth-child(n+4) { grid-column: span 3; }   /* 물통을 빼면 남은 둘이 반씩 */
+  .stats.no-water:not(.six) .stat:nth-child(n+4) { grid-column: 1 / -1; }
   .stats .auto { grid-column: 1 / -1; margin: 0; }
   .stat { background: var(--raised); padding: var(--s2) var(--s3); min-width: 0; }
   .stat .k { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; gap: var(--s2); }
@@ -212,6 +214,7 @@
     user-select: none; -webkit-user-select: none; }
   .tl-handle:focus-visible { background: var(--text); }
   .tl-labels { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .fire-actions { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s2); }
   .light-notes { margin: var(--s1) 0 0; display: grid; gap: 2px; font-size: var(--fs-sm); color: var(--muted); }
   .light-notes:empty { display: none; }
   .light-notes .warn { color: var(--warn); }
@@ -327,7 +330,7 @@
     .plant-top { grid-area: top; min-width: 0; }
     .media { grid-area: photo; width: 100%; align-self: center; }
     .stats { grid-area: readings; grid-template-columns: 1fr; align-content: stretch; }
-    .stats .stat, .stats .stat:nth-child(-n+3), .stats .stat:nth-child(n+4), .stats.six .stat:nth-child(n+4), .stats .auto { grid-column: 1 / -1; }
+    .stats .stat, .stats .stat:nth-child(-n+3), .stats .stat:nth-child(n+4), .stats.six .stat:nth-child(n+4), .stats.no-water.six .stat:nth-child(n+4), .stats.no-water:not(.six) .stat:nth-child(n+4), .stats .auto { grid-column: 1 / -1; }
     .now-head, .eyebrow { display: none; }
     .info h2 { font-size: var(--fs-lg); }
     .dday { margin: var(--s1) 0 var(--s1); }
@@ -475,6 +478,19 @@
     </form>
   </section>
 
+  <section class="light" id="fireCard" aria-label="화재 감시" hidden>
+    <div class="light-head">
+      <h2>화재 감시</h2>
+      <span class="lchip" id="fChip">-</span>
+    </div>
+    <div class="light-notes" id="fNotes"></div>
+    <div class="fire-actions">
+      <button type="button" class="btn" id="fTest">알림 시험</button>
+      <button type="button" class="btn primary" id="fUnlock" hidden>화재 잠금 해제</button>
+      <span class="form-msg" id="fMsg" role="status"></span>
+    </div>
+  </section>
+
   <section class="card notes" aria-label="안내">
     <ul class="care" id="pCare"></ul>
     <div class="light-notes" id="lNotes"></div>
@@ -536,6 +552,13 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const WATER_LOW = 100;
+  const SHOW_WATER = false;   // 물통·자동 급수 표시. 잠깐 뺐다. 다시 보이려면 true
+  if (!SHOW_WATER) {
+    const stat = $('sWater').closest('.stat');
+    stat.hidden = true;
+    stat.parentElement.classList.add('no-water');
+    $('cWater').closest('.card').hidden = true;
+  }
   const BRIGHT = 1500;   // 이 값 이상이면 "밝다"로 센다
   let hours = 24;
   let turn = 0;
@@ -795,7 +818,7 @@
 
     // 자동 급수 판단 (보드가 1분마다 정한다)
     const a = d.auto;
-    $('autoBox').hidden = !a;
+    $('autoBox').hidden = !a || !SHOW_WATER;
     if (a) {
       const look = { water: ['급수', 'var(--sky)'], wait: ['기다림', 'var(--sage)'], stop: ['멈춤', 'var(--clay)'] }[a.decision] || ['-', 'var(--muted)'];
       $('autoBox').style.setProperty('--accent', look[1]);
@@ -919,6 +942,55 @@
     }
     if (plug.checked) note(`플러그 확인 ${plug.checked}`);
   }
+  function clock(sec) {
+    return sec ? new Date(sec * 1000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
+  }
+  function renderFire(fire) {
+    $('fireCard').hidden = !fire;
+    if (!fire) return;
+    const lock = fire.lock;
+    const chip = $('fChip');
+    let text = '감시 중', cls = ' on';
+    if (fire.alerting) { text = '화재 의심'; cls = ' bad'; }
+    else if (lock) { text = '조명 잠금'; cls = ' bad'; }
+    else if (fire.blind) { text = '감시 멈춤'; cls = ' bad'; }
+    else if (!fire.watching && !fire.heat_watching) { text = '꺼짐'; cls = ''; }
+    chip.textContent = text;
+    chip.className = 'lchip' + cls;
+    const lines = [];
+    for (const cam of Object.values(fire.cameras || {})) {
+      let line = cam.checked_at ? `${cam.label}: 마지막 확인 ${clock(cam.checked_at)}` : `${cam.label}: 아직 확인하지 못했어요`;
+      if (!cam.checked_at) { /* 확인 전에는 흐림 정도를 말하지 않는다 */ }
+      else if (cam.haze_score !== null && cam.haze_score !== undefined) line += ` · 흐림 ${cam.haze_score.toFixed(2)} (0.30 이상이면 연기 의심)`;
+      else line += ({ settling: ' · 조명이 바뀌어 기준 사진을 새로 찍는 중', color: ' · 빛 색이 바뀌어 연기는 잠시 못 봐요',
+                      no_baseline: ' · 기준 사진을 찍는 중' })[cam.haze_skip] || ' · 어두워서 연기는 못 봐요';
+      if (cam.blind) line = `${cam.label}: 감시가 멈췄어요. 카메라 연결을 확인해 주세요`;
+      if (cam.alerting) line += ' · 불꽃 의심!';
+      if (cam.smoke_alerting) line += ' · 연기 의심!';
+      lines.push(line);
+    }
+    if (fire.heat) lines.push(`온도 ${fire.heat.temp === null ? '-' : fire.heat.temp.toFixed(1) + '°C'} (${fire.heat.absolute_c}°C 이상이거나 5분에 ${fire.heat.rise_c}°C 오르면 알려요)${fire.heat.alerting ? ' · 열 이상!' : ''}`);
+    lines.push(fire.cutoff_enabled ? '화재 의심이면 조명 플러그를 자동으로 꺼요' : '조명 자동 차단은 꺼져 있어요 (알리기만 해요)');
+    if (lock) lines.push(`조명 전원을 껐고 잠겨 있어요: ${lock.reason} (${lock.at.slice(5, 16)}). 확인하신 뒤 아래에서 풀어 주세요`);
+    const box = $('fNotes');
+    box.textContent = '';
+    for (const line of lines) { const div = document.createElement('div'); div.textContent = line; box.appendChild(div); }
+    $('fUnlock').hidden = !lock;
+  }
+  async function postFire(path, ask) {
+    if (!confirm(ask)) return;
+    $('fMsg').textContent = '';
+    try {
+      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+      const j = await r.json();
+      $('fMsg').textContent = r.ok ? (path.endsWith('test') ? '시험 알림을 보냈어요. 텔레그램을 확인해 주세요' : '잠금을 풀었어요') : (j.error || '실패했어요');
+      refresh();
+    } catch (err) {
+      $('fMsg').textContent = '보내지 못했어요: ' + err.message;
+    }
+  }
+  $('fTest').addEventListener('click', () => postFire('/api/fire/test', '화재 알림 시험 메시지를 텔레그램으로 보낼까요? (진짜 화재 감시와 조명은 그대로예요)'));
+  $('fUnlock').addEventListener('click', () => postFire('/api/fire/unlock', '불이나 연기가 없는 것을 직접 확인하셨나요? 잠금을 풀면 조명 예약이 다시 적용돼요.'));
   function renderLight() {
     if (!light) return;
     const s = light.schedule;
@@ -1328,7 +1400,7 @@
       label: '빛', ink: ink,
       series: [{ points: seriesPoints(rows, 'light'), color: c('--amber'), floor: 0 }],
     });
-    paintChart($('cWater'), {
+    if (SHOW_WATER) paintChart($('cWater'), {
       label: '물통', ink: ink,
       series: [{ points: seriesPoints(rows, 'water'), color: c('--sage'), floor: 0 }],
       line: { value: WATER_LOW, side: 'left', color: c('--sage') },
@@ -1377,23 +1449,30 @@
       const msgs = [];
       if (latest.offline) msgs.push(['bad', '보드가 응답하지 않아요. 전원과 Wi-Fi를 확인해 주세요.']);
       else if (latest.error) msgs.push(['warn', `마지막 읽기 실패: ${latest.error}`]);
-      if (latest.water_low) msgs.push(['bad', '물통 물이 최저선 아래예요. 물을 채워 주세요.']);
+      if (latest.water_low && SHOW_WATER) msgs.push(['bad', '물통 물이 최저선 아래예요. 물을 채워 주세요.']);
       if (latest.climate_missing) msgs.push(['warn', '온습도 값을 받지 못하고 있어요.']);
+      const fire = latest.fire || {};
+      if (fire.fire_alerting) msgs.push(['bad', '화재 의심 신호가 있어요. 텔레그램 사진을 확인하고, 진짜 불이면 전원부터 뽑고 119에 신고하세요.']);
+      if (fire.smoke_alerting) msgs.push(['bad', '연기 의심 신호가 있어요. 카메라 화면이 뿌옇게 흐려졌어요. 타는 냄새나 연기가 있는지 직접 확인하고, 있으면 전원부터 뽑고 119에 신고하세요.']);
+      if (fire.blind) msgs.push(['warn', '화재 감시가 멈춘 카메라가 있어요. 카메라 연결을 확인해 주세요.']);
+      if (fire.lock) msgs.push(['bad', '화재 의심으로 조명 전원을 껐어요. 확인하신 뒤 화재 감시 카드에서 잠금을 풀어 주세요.']);
       setBanners(msgs);
+      renderFire(latest.fire || null);
 
       lastRowsForCharts = rows;
       drawCharts(rows);
 
       const list = $('events');
       list.textContent = '';
-      if (!evs.length) {
+      const shown = SHOW_WATER ? evs : evs.filter((e) => e.kind !== 'water' && e.kind !== 'water_dry_run');
+      if (!shown.length) {
         const li = document.createElement('li');
         li.className = 'good';
         const s = document.createElement('span'); s.textContent = '아직 알림이 없어요. 조용한 하루예요.';
         li.append(document.createElement('time'), s);
         list.appendChild(li);
       }
-      for (const e of evs) {
+      for (const e of shown) {
         const li = document.createElement('li');
         if (/다시|충분|바꿨/.test(e.message)) li.className = 'good';
         const t = document.createElement('time'); t.textContent = e.time.slice(5, 16);
@@ -1401,7 +1480,8 @@
         li.append(t, s);
         list.appendChild(li);
       }
-      $('foot').textContent = `Claude가 만든 기록 페이지 · ${latest.poll_seconds}초마다 보드를 읽고, 1분마다 새로 고쳐요`;
+      const watching = [fire.watching && '카메라', fire.heat_watching && '온도'].filter(Boolean).join('·');
+      $('foot').textContent = `Claude가 만든 기록 페이지 · ${latest.poll_seconds}초마다 보드를 읽고, 1분마다 새로 고쳐요 · 화재 감시 ${watching || '꺼짐'}`;
       turn += 30;
       $('mark').style.transform = `rotate(${turn}deg)`;
     } catch (err) {

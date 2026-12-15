@@ -90,6 +90,44 @@ class CheckTest(unittest.TestCase):
         shifted.paste(pot_photo(), (18, 0))
         self.assertTrue(sprout_check.analyse(shifted, before, self.roi)["moved"])
 
+    def test_pale_sprout_needs_the_pale_rule(self):
+        """연노랑 새싹(G가 R보다 작다)은 옅은 새싹 기준에서만 잡고, 갈색 섬유·흰 알갱이·어두운 점은 잡지 않는다."""
+        for color in ((213, 210, 196), (135, 150, 123)):
+            frame = pot_photo([(505, 1355, 9, color)])
+            found = sprout_check.analyse(frame, pot_photo(), self.roi, "pale")
+            self.assertEqual([b["zone"] for b in found["blobs"]], ["중앙"], color)
+            self.assertEqual(found["mode"], "pale")
+        self.assertEqual(sprout_check.analyse(pot_photo([(505, 1355, 9, (213, 210, 196))]), pot_photo(), self.roi)["blobs"], [])
+        for color in ((141, 120, 99), (230, 230, 240), (40, 55, 30)):
+            frame = pot_photo([(505, 1355, 9, color)])
+            self.assertEqual(sprout_check.analyse(frame, pot_photo(), self.roi, "pale")["blobs"], [], color)
+        same = pot_photo([(505, 1355, 9, (213, 210, 196))])
+        self.assertEqual(sprout_check.analyse(same, same, self.roi, "pale")["blobs"], [])
+
+    def test_pale_values_can_be_set_per_pot(self):
+        with tempfile.TemporaryDirectory() as d:
+            frame, base = Path(d) / "f.jpg", Path(d) / "b.jpg"
+            pot_photo([(505, 1355, 9, (213, 210, 196))]).save(frame, quality=95)
+            pot_photo().save(base, quality=95)
+            found = {}
+            for name, value in (("FARM_PALE_BLOB_MIN", "2"), ("FARM_PALE_BLOB_MIN", "500"), ("FARM_PALE_BRIGHT", "240")):
+                done = subprocess.run([sys.executable, str(HERE.parent / "sprout_check.py"), str(frame), str(base)],
+                                      capture_output=True, text=True, timeout=60,
+                                      env=dict(os.environ, FARM_SPROUT_PALE="1", **{name: value}))
+                found[(name, value)] = len(json.loads(done.stdout.strip().splitlines()[-1])["blobs"])
+        self.assertEqual(list(found.values()), [1, 0, 0], found)
+
+    def test_mark_circles_each_spot(self):
+        with tempfile.TemporaryDirectory() as d:
+            photo, out = Path(d) / "f.jpg", Path(d) / "m.jpg"
+            pot_photo().save(photo, quality=95)
+            self.assertTrue(sprout.mark_runner(sys.executable, str(HERE.parent / "sprout_check.py"))(photo, out, [[500, 1350, 510, 1360]]))
+            marked = Image.open(out).convert("RGB")
+            radius = round(max(SIZE) * sprout_check.MARK_RADIUS)
+            ring, center = marked.getpixel((505 + radius - 2, 1355)), marked.getpixel((505, 1355))
+        self.assertTrue(ring[0] > 200 and ring[2] < 140, ring)
+        self.assertLess(center[0], 100, center)
+
     def test_tiny_speck_is_noise(self):
         result = sprout_check.analyse(pot_photo([(505, 1355, 2, LEAF)]), pot_photo(), self.roi)
         self.assertEqual(result["blobs"], [])
@@ -132,6 +170,17 @@ class CheckTest(unittest.TestCase):
         result = json.loads(done.stdout.strip().splitlines()[-1])
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["blobs"][0]["zone"], "중앙")
+        self.assertEqual(result["mode"], "green")
+
+    def test_program_uses_pale_rule_when_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            frame, base = Path(d) / "f.jpg", Path(d) / "b.jpg"
+            pot_photo([(505, 1355, 9, (213, 210, 196))]).save(frame, quality=95)
+            pot_photo().save(base, quality=95)
+            done = subprocess.run([sys.executable, str(HERE.parent / "sprout_check.py"), str(frame), str(base)],
+                                  capture_output=True, text=True, timeout=60, env=dict(os.environ, FARM_SPROUT_PALE="1"))
+        result = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual((result["mode"], len(result["blobs"])), ("pale", 1), result)
 
     def test_bad_roi_is_reported(self):
         done = subprocess.run([sys.executable, str(HERE.parent / "sprout_check.py"), "/nonexistent.jpg"],

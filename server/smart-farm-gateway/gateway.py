@@ -8,6 +8,7 @@
 - 조명 예약(몇 시부터 몇 시까지)에 맞춰 Tapo 플러그를 켜고 끈다 (light.py, /api/light).
 - 아이폰 카메라 원본을 15분마다 한 장 timelapse/ 에 저장한다 (timelapse.py, /api/timelapse, 보기 /timelapse).
 - 위쪽 웹캠 원본도 같은 간격으로 timelapse-webcam/ 에 저장한다 (/api/timelapse/webcam, 보기 화면에서 웹캠).
+- 화재 의심: 온도가 45°C 이상이거나 5분에 7°C 오르면, 카메라에서 불꽃처럼 깜빡이는 주황빛이나 화면이 뿌옇게 흐려진 것(연기 의심)이 보이면 Telegram으로 알린다 (fire.py, /api/fire).
 
 표준 라이브러리만 쓴다. 설정은 같은 폴더의 .env (없으면 기본값).
 실행: python3 -u gateway.py
@@ -34,13 +35,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from light import LightController, command_runner  # noqa: E402
 from timelapse import Saver, interval_minutes, is_jpeg  # noqa: E402
-from sprout import (SproutWatch, check_runner, collect_frames, observed_stage, roi_text, save_temp_jpeg,  # noqa: E402
+from sprout import (SproutWatch, mark_runner, check_runner, collect_frames, observed_stage, roi_text, save_temp_jpeg,  # noqa: E402
                     stack_runner)
 from sprout_check import parse_roi  # noqa: E402
 from aim import Aim, Camera, locate_runner  # noqa: E402
 from dataset import Dataset  # noqa: E402
 from pot_zero import AlignedFrames, PotZero, crop_runner  # noqa: E402
 from bloom import BloomAlarm, expected_date, flower_window_open  # noqa: E402
+from fire import SETTLE_SECONDS as FIRE_SETTLE_SECONDS, FireWatch, HeatWatch, compare_runner, fire_runner, mark_runner as fire_mark_runner  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
 
@@ -95,12 +97,27 @@ WEBCAM_ROIS = (ENV.get("FARM_WEBCAM_SPROUT_ROI") or "0.345,0.65,0.11,0.065", "0.
 WEBCAM_BLOB_MIN = ENV.get("FARM_WEBCAM_BLOB_MIN", "8")       # 싹으로 칠 최소 점 수. 화분이 크게 찍히면 아래 비율로 커진다
 WEBCAM_BLOB_RATIO = "0.0003"                                 # 흙 영역 점 수 대비 (11/30 위치에서 12점. 9점이면 빛 변화에 오탐)
 IPHONE_BLOB_RATIO = "0.00027"
+IPHONE_PALE = ENV.get("FARM_IPHONE_PALE", "1")             # 아이폰 카메라는 옅은(연노랑) 새싹도 센다. 0이면 초록만
+WEBCAM_PALE = ENV.get("FARM_WEBCAM_PALE", "1")             # 위쪽 웹캠도 옅은 새싹 기준. 0이면 예전 초록 기준
+# 화분마다 흙 색과 노이즈가 달라 값이 다르다 (바질 1, 바질 2 순서. 12/13~14 사진을 8장씩 합쳐 맞췄고 그 자료에서 오탐 0)
+WEBCAM_PALE_POTS = (
+    {"FARM_PALE_MIN": "10", "FARM_PALE_RED": "0", "FARM_PALE_BRIGHT": "90", "FARM_PALE_DIFF": "12", "FARM_PALE_BLOB_MIN": "2"},
+    {"FARM_PALE_MIN": "10", "FARM_PALE_RED": "-8", "FARM_PALE_BRIGHT": "60", "FARM_PALE_DIFF": "18", "FARM_PALE_BLOB_MIN": "10"},
+)
 SETTLING_SECONDS = 60                                        # 카메라 영역이나 기준 사진을 맞추는 동안의 확인 간격
 CAMERA_ALERT_QUIET = 600                                     # 같은 카메라의 위치 알림을 화분마다 따로 보내지 않게 묶는 시간(초)
 # 학습 자료 수집 (state/dataset). 감지·알림과 무관하며 0이면 끈다
 DATASET_ENABLED = ENV.get("FARM_DATASET", "1") != "0"
+# 물 부족 텔레그램 알림. 0이면 끈다. 기록(이벤트)에는 계속 남는다
+WATER_ALERT = ENV.get("FARM_WATER_ALERT", "1") != "0"
 # 꽃 확인: 몇 분마다 사진을 보고 붉은 꽃을 찾는다. 0이면 끈다. 알림은 예상일 2주 전부터만 보낸다
 FLOWER_MINUTES = int(ENV.get("FARM_FLOWER_MINUTES", "10") or "0")
+FIRE_SECONDS = int(ENV.get("FARM_FIRE_SECONDS", "20") or "0")   # 카메라 불꽃 감시 간격(초). 0이면 끈다
+FIRE_CUTOFF = ENV.get("FARM_FIRE_CUTOFF", "1") != "0"             # 화재 의심이면 조명 플러그를 끄고 잠근다. 0이면 알리기만
+FIRE_HEAT = ENV.get("FARM_FIRE_HEAT", "1") != "0"                # 온도로 보는 화재 의심. 0이면 끈다
+FIRE_TEMP_C = float(ENV.get("FARM_FIRE_TEMP_C", "45"))           # 이 온도 이상이면 열 이상
+FIRE_RISE_C = float(ENV.get("FARM_FIRE_RISE_C", "7"))            # 5분에 이만큼 오르면 열 이상
+FIRE_CHECK_ENV = {k: ENV[k] for k in ("FARM_FIRE_NEW_MIN", "FARM_FIRE_FLICKER_MIN", "FARM_FIRE_FLICKER_ALONE", "FARM_HAZE_SCORE") if ENV.get(k)}
 # Pillow가 있는 파이썬 (예: 다른 프로젝트 venv의 bin/python). 비우면 게이트웨이와 같은 파이썬
 IMAGE_PYTHON = ENV.get("FARM_IMAGE_PYTHON") or sys.executable
 STATE_DIR = HERE / "state"
@@ -173,18 +190,43 @@ def store_event(ts, kind, message):
 TG_CAPTION_MAX = 1024  # 사진 설명 글자 한도 (사진 크기는 is_jpeg가 6MB로 막아 텔레그램 한도 10MB 안쪽)
 
 
+URGENT_KINDS = frozenset(("fire", "smoke", "fire_heat", "fire_repeat", "smoke_repeat", "fire_heat_repeat", "fire_cutoff", "fire_cutoff_fail"))   # 화재 알림은 전송에 실패하면 다시 보낸다
+URGENT_TRIES = 4
+URGENT_WAIT = (3, 10, 30)                                                                      # 다시 보내기 전에 기다리는 초
+
+
 def notify(kind, message, telegram=True, photo=None):
     """기록하고 텔레그램으로 알린다. photo(사진 경로)를 주면 사진에 글을 붙여 보내고,
-    사진을 못 보내면 글만 보낸다 (알림은 빠지지 않게)."""
+    사진을 못 보내면 글만 보낸다 (알림은 빠지지 않게). 화재 알림은 둘 다 못 보내면 몇 번 더 시도한다."""
     ts = int(time.time())
     log.info("알림 [%s] %s", kind, message)
     store_event(ts, kind, message)
     if not (telegram and TG_TOKEN and TG_CHAT):
         return
     text = "[Hero's SmartFarm] " + message
-    if photo is not None and telegram_photo(photo, text):
-        return
-    telegram_text(text)
+    for attempt in range(URGENT_TRIES if kind in URGENT_KINDS else 1):
+        if attempt:
+            stop_event.wait(URGENT_WAIT[min(attempt - 1, len(URGENT_WAIT) - 1)])
+            if stop_event.is_set():
+                return
+        if photo is not None and telegram_photo(photo, text):
+            return
+        if telegram_text(text):
+            return
+
+
+FIRE_LOCK_REASONS = {"fire": "카메라에 불꽃이 보임", "smoke": "카메라 화면이 뿌옇게 흐려짐", "fire_heat": "온도가 이상하게 높거나 빨리 오름"}
+
+
+def fire_notify(kind, message, photo=None):
+    """화재 감시기의 알림. 먼저 알리고, 화재·연기·열 이상의 처음 알림이면 조명 플러그 전원을 끄고 예약을 막는다 (FARM_FIRE_CUTOFF=0이면 알리기만).
+    다시 알림(*_repeat)은 잠그지 않는다: 사람이 확인하고 잠금을 푼 뒤 같은 의심으로 다시 잠기지 않게."""
+    notify(kind, message, photo=photo)
+    if FIRE_CUTOFF and kind in FIRE_LOCK_REASONS and LIGHT is not None:
+        try:
+            LIGHT.lock_out(FIRE_LOCK_REASONS[kind])
+        except Exception:
+            log.exception("조명 전원 차단 실패")
 
 
 def telegram_text(text):
@@ -194,8 +236,10 @@ def telegram_text(text):
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             response.read()
+        return True
     except Exception as exc:  # 알림이 실패해도 기록은 계속한다 (주소에 토큰이 있어 예외 종류만 남긴다)
         log.warning("Telegram 전송 실패: %s", exc.__class__.__name__)
+        return False
 
 
 def telegram_photo(path, caption):
@@ -269,6 +313,8 @@ class Monitor(threading.Thread):
         self.latest = data
         self.last_error = ""
         store_reading(now, data)
+        if HEAT is not None:
+            HEAT.update(data.get("temp_c"))   # 첫 수신이어도 본다 (열 이상은 "원래 그랬던 상태"로 넘기지 않는다)
         if not self.alerts_ready:
             self.last_water_seen = adopt_alerts(self.states, data)
             self.alerts_ready = True
@@ -278,7 +324,8 @@ class Monitor(threading.Thread):
             self.offline = False
             notify("online", "보드가 다시 응답해요.")
         self.transition("water", bool(data.get("water_low")),
-                        "물통 물이 최저선 아래예요. 물을 채워 주세요.", "물통 물이 다시 충분해요.")
+                        "물통 물이 최저선 아래예요. 물을 채워 주세요.", "물통 물이 다시 충분해요.",
+                        telegram=WATER_ALERT)
         self.transition("climate", not data.get("climate_ok", False),
                         "온습도 값을 받지 못하고 있어요. 온습도 보드를 확인해 주세요.", "온습도 값을 다시 받아요.")
         auto = data.get("auto") if isinstance(data.get("auto"), dict) else {}
@@ -374,8 +421,8 @@ class Monitor(threading.Thread):
             notify("daily_cap", "오늘 급수 상한에 도달했는데 흙이 아직 말라 있어요 ({}). "
                                 "필요하면 직접 물을 주세요.".format(amount))
 
-    def transition(self, key, bad, bad_message, ok_message):
-        """상태가 DEBOUNCE번 연속으로 바뀌었을 때만 알린다."""
+    def transition(self, key, bad, bad_message, ok_message, telegram=True):
+        """상태가 DEBOUNCE번 연속으로 바뀌었을 때만 알린다. telegram=False면 기록만 남긴다."""
         state = self.states.setdefault(key, {"bad": False, "candidate": None, "count": 0})
         if bad == state["bad"]:
             state["candidate"], state["count"] = None, 0
@@ -386,7 +433,7 @@ class Monitor(threading.Thread):
             state["count"] += 1
         if state["count"] >= DEBOUNCE:
             state["bad"], state["candidate"], state["count"] = bad, None, 0
-            notify(key, bad_message if bad else ok_message)
+            notify(key, bad_message if bad else ok_message, telegram=telegram)
 
     def snapshot(self):
         return {
@@ -415,6 +462,9 @@ SPROUT_WAKE = threading.Event()
 WEBCAM_WAKE = threading.Event()
 BLOOM = None
 FLOWER = None
+HEAT = None                  # 온도로 보는 화재 의심 (fire.py)
+FIRES = []                   # (이름, 사진 받는 함수, 불꽃 감시기) 카메라마다 하나
+FIRE_TEST_AT = None          # 마지막 화재 알림 시험 시각 (연타 방지)
 
 
 def adopt_alerts(states, data):
@@ -755,19 +805,31 @@ def camera_alert(photo_of=None, quiet=0, clock=time.monotonic):
     return send
 
 
-def pot_watchers(directories, rois, script, extra_env, label, camera, key):
+def marked_photo(watcher_of, draw):
+    """싹 알림에 붙일 사진: 알린 때의 사진에 감지한 자리마다 원을 친다. 못 치면 원래 사진을 보낸다."""
+    def photo():
+        watcher = watcher_of()
+        boxes = watcher.state.get("boxes")
+        out = watcher.directory / "sprout_marked.jpg"
+        return out if boxes and draw(watcher.found, out, boxes) else watcher.found
+    return photo
+
+
+def pot_watchers(directories, rois, script, extra_env, label, camera, key, pot_env=()):
     """한 카메라의 싹 감지기를 화분마다 하나씩 만든다. 돌려주는 값: (감지기들, 화분별 분석 환경 변수 함수들)."""
     watchers, envs = [], []
     tell = camera_alert(lambda: directories[0] / "sprout_last.jpg", quiet=CAMERA_ALERT_QUIET)
+    draw = mark_runner(IMAGE_PYTHON, script)
     for pot, (directory, roi) in enumerate(zip(directories, rois)):
         def env(pot=pot):
             others = [w.roi() for n, w in enumerate(watchers) if n != pot]
-            return dict(extra_env, FARM_SPROUT_ROI=roi_text(watchers[pot].roi()),
+            return dict(extra_env, **(pot_env[pot] if pot < len(pot_env) else {}), FARM_SPROUT_ROI=roi_text(watchers[pot].roi()),
                         FARM_OTHER_ROI=roi_text(others[0]) if others else "")
         envs.append(env)
-        # 싹 알림에는 알린 때의 사진(sprout_found.jpg)을, 카메라 위치 알림에는 방금 찍은 사진(sprout_last.jpg)을 붙인다
+        # 싹 알림에는 알린 때의 사진에 원을 친 것(sprout_marked.jpg)을, 카메라 위치 알림에는 방금 찍은 사진(sprout_last.jpg)을 붙인다
         watchers.append(SproutWatch(directory, check_runner(IMAGE_PYTHON, script, env),
-                                    photo_alert(lambda pot=pot: watchers[pot].found), label=label.format(POT_NAMES[pot]),
+                                    photo_alert(marked_photo(lambda pot=pot: watchers[pot], draw)),
+                                    label=label.format(POT_NAMES[pot]),
                                     default_roi=parse_roi(roi), camera=camera, camera_notify=tell,
                                     collect=candidate_collector(key, "sprout", pot)))
     return watchers, envs
@@ -786,6 +848,55 @@ def pot_list(watchers):
 
 def webcam_enabled():
     return SPROUT_MINUTES > 0 and bool(WEBCAM_SNAPSHOT_URL)
+
+
+def watch_light(previous):
+    """조명 플러그가 켜지거나 꺼졌으면 화재 감시 카메라들에 알려 기준 사진을 새로 찍게 한다. 돌려주는 값: 지금 플러그 상태.
+    화재 잠금 중이면 알리지 않는다 (화재 의심으로 끈 것이라 지금 모습을 평소로 삼으면 안 된다)."""
+    if LIGHT is None:
+        return previous
+    on, locked = LIGHT.light_state()
+    if on is None:
+        return previous
+    if previous is not None and on != previous and not locked:
+        relearned = [key for key, _, watch in FIRES if watch.light_switched(on)]
+        log.info("조명이 %s 화재 감시 기준 사진을 %d초 뒤 새로 찍어요: %s", "켜져" if on else "꺼져", FIRE_SETTLE_SECONDS, ", ".join(relearned) or "없음")
+    return on
+
+
+def fire_loop():
+    """카메라마다 1초 간격 사진 3장을 받아 불꽃처럼 깜빡이는 빛을 본다. 사진을 못 받으면 그 카메라는 건너뛴다.
+    카메라마다 보기 전에 조명 플러그가 바뀌었는지 확인한다 (바뀌었으면 기준 사진을 새로)."""
+    light = None
+    while not stop_event.is_set():
+        for key, fetch, watch in FIRES:
+            if stop_event.is_set():
+                break
+            try:
+                light = watch_light(light)
+                frames = collect_frames(fetch, watch.directory / "frames", count=3, minimum=2, pause=1.0, wait=stop_event.wait)
+                if frames:
+                    result = watch.check(frames)
+                    if not result.get("ok") and watch.errors in (1, 10):   # 같은 오류를 계속 적지 않는다
+                        log.info("불꽃 감시 실패 (%s): %s", key, result.get("error"))
+                else:
+                    watch.missed("카메라 사진을 받지 못해요")
+            except Exception:
+                log.exception("불꽃 감시 실패 (%s)", key)
+        stop_event.wait(FIRE_SECONDS)
+
+
+def fire_status():
+    """화재 의심 상태 (웹 배너와 /api/fire)."""
+    cameras = {key: watch.status() for key, _, watch in FIRES}
+    heat = HEAT.status() if HEAT else None
+    lock = LIGHT.snapshot().get("locked") if LIGHT is not None else None
+    return {"watching": bool(FIRES) and FIRE_SECONDS > 0, "heat_watching": HEAT is not None, "every_seconds": FIRE_SECONDS,
+            "alerting": any(c["alerting"] or c["smoke_alerting"] for c in cameras.values()) or bool(heat and heat["alerting"]),
+            "blind": any(c["blind"] for c in cameras.values()),
+            "smoke_alerting": any(c["smoke_alerting"] for c in cameras.values()),
+            "fire_alerting": any(c["alerting"] for c in cameras.values()) or bool(heat and heat["alerting"]),
+            "cameras": cameras, "heat": heat, "cutoff_enabled": FIRE_CUTOFF, "lock": lock}
 
 
 def bloom_loop():
@@ -815,6 +926,15 @@ def flower_loop():
         stop_event.wait(FLOWER_MINUTES * 60)
 
 
+def sprout_marks(watchers):
+    """워치 앱용: 화분별로 싹을 확인한 시각과 감지 자리 (사진에서의 가로·세로 비율, 왼쪽 화분부터)."""
+    found = []
+    for state in (watcher.status() for watcher in watchers):
+        marks = [[round((x0 + x1) / 2, 4), round((y0 + y1) / 2, 4)] for x0, y0, x1, y1 in state.get("marks") or []]
+        found.append({"detected_at": state.get("detected_at"), "marks": marks})
+    return found
+
+
 def observed_payload():
     """사진으로 확인된 상태. 웹의 식물 그림이 이것을 우선해서 쓴다."""
     plant = load_plant()
@@ -829,6 +949,7 @@ def observed_payload():
         "sprout": dict(sprout, enabled=SPROUT_MINUTES > 0),
         "sprout_webcam": dict(webcam, enabled=webcam_enabled()),
         "flower": dict(flower, enabled=FLOWER_MINUTES > 0),
+        "sprout_pots": {"phone": sprout_marks(SPROUTS), "webcam": sprout_marks(WEBCAMS)},
         "expected": expected.isoformat() if expected else None,
         "window_open": flower_window_open(plant.get("started_on"), plant.get("preset"), datetime.now(KST).date()),
     }
@@ -878,7 +999,9 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path in ("/timelapse", "/timelapse/"):
                 self.send_html("timelapse.html")
             elif url.path == "/api/latest":
-                self.send_json(MONITOR.snapshot())
+                self.send_json(dict(MONITOR.snapshot(), fire=fire_status()))
+            elif url.path == "/api/fire":
+                self.send_json(fire_status())
             elif url.path == "/api/history":
                 self.send_json(history(int(query.get("hours", ["24"])[0])))
             elif url.path == "/api/events":
@@ -1048,8 +1171,11 @@ class Handler(BaseHTTPRequestHandler):
         handlers = {
             "/api/plant": self.post_plant,
             "/api/light/schedule": lambda body: LIGHT.set_schedule(body),
+            "/api/light/wake": lambda body: LIGHT.set_wake_hold(body),
             "/api/light/switch": lambda body: LIGHT.switch(body.get("on") if isinstance(body, dict) else None),
             "/api/sprout/reset": self.post_sprout_reset,
+            "/api/fire/unlock": self.post_fire_unlock,
+            "/api/fire/test": self.post_fire_test,
             "/api/aim": lambda body: AIM.save(body),
             "/api/pot-zero": self.post_pot_zero,
         }
@@ -1093,6 +1219,30 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("{\"dx\": 0, \"dy\": 0} 형식으로 보내 주세요")
         return POTZERO.set(body.get("dx"), body.get("dy"), body.get("effective_from"), body.get("ref"), body.get("pots"))
 
+    def post_fire_unlock(self, body):
+        """사람이 확인한 뒤 화재 잠금을 푼다. 감시기의 경보 상태도 처음으로 돌린다."""
+        if body != {"confirm": True}:
+            raise ValueError("{\"confirm\": true} 로 보내 주세요")
+        was_locked = LIGHT.unlock() if LIGHT is not None else False
+        for _, _, watch in FIRES:
+            watch.acknowledge()
+        log.info("화재 잠금 해제 (사람이 확인): 카메라 경보를 처음으로 돌리고 기준 사진을 새로 찍어요")
+        return dict(fire_status(), unlocked=was_locked)
+
+    def post_fire_test(self, body):
+        """화재 알림이 텔레그램까지 가는지 시험한다. 진짜 감시 상태와 조명은 건드리지 않는다. 30초에 한 번만."""
+        global FIRE_TEST_AT
+        if body != {"confirm": True}:
+            raise ValueError("{\"confirm\": true} 로 보내 주세요")
+        now = time.monotonic()
+        if FIRE_TEST_AT is not None and now - FIRE_TEST_AT < 30:
+            raise ValueError("방금 시험했어요. 30초 뒤에 다시 눌러 주세요")
+        FIRE_TEST_AT = now
+        frames = [path for _, _, watch in FIRES for path in (watch.directory / "frames").glob("frame*.jpg")]
+        photo = max(frames, key=lambda path: path.stat().st_mtime) if frames else None    # 가장 최근에 받은 카메라 사진
+        notify("fire_test", "[시험] 화재 알림 시험이에요. 진짜 화재가 아니고, 조명은 그대로예요. 이 메시지가 보이면 화재 알림이 텔레그램까지 잘 와요.", photo=photo)
+        return {"ok": True, "sent": bool(TG_TOKEN and TG_CHAT)}
+
     def post_sprout_reset(self, body):
         if body != {"confirm": True}:
             raise ValueError("{\"confirm\": true} 로 보내 주세요")
@@ -1106,13 +1256,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUTS, WEBCAMS, WEBCAM_STACKS, BLOOM, FLOWER, AIM, DATASET, POTZERO, ALIGNED
+    global DB, MONITOR, LIGHT, TIMELAPSE, WEBCAM_TIMELAPSE, SPROUTS, WEBCAMS, WEBCAM_STACKS, BLOOM, FLOWER, AIM, DATASET, POTZERO, ALIGNED, HEAT, FIRES
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     DB = db_connect()
+    if FIRE_HEAT:
+        HEAT = HeatWatch(fire_notify, absolute=FIRE_TEMP_C, rise=FIRE_RISE_C)   # 모니터가 읽기 시작하기 전에 만든다
     MONITOR = Monitor()
     MONITOR.start()
     plug_env = {k: ENV[k] for k in ("FARM_TAPO_HOST", "FARM_TAPO_ENV", "FARM_TAPO_MODEL") if k in ENV}
-    LIGHT = LightController(LIGHT_PATH, command_runner(PLUG_PYTHON, PLUG_SCRIPT, plug_env), notify, configured=bool(TAPO_HOST))
+    LIGHT = LightController(LIGHT_PATH, command_runner(PLUG_PYTHON, PLUG_SCRIPT, plug_env), notify, configured=bool(TAPO_HOST),
+                            lock_path=STATE_DIR / "fire_lock.json", hold_path=STATE_DIR / "light-wake.json")
     threading.Thread(target=light_loop, name="farm-light", daemon=True).start()
     if DATASET_ENABLED:
         DATASET = Dataset(STATE_DIR / "dataset", HERE)
@@ -1126,11 +1279,12 @@ def main():
     script = str(HERE / "sprout_check.py")
     # 왼쪽 화분은 예전 폴더를 그대로 쓰고, 오른쪽 화분은 그 안의 pot2에 둔다
     SPROUTS, phone_envs = pot_watchers((STATE_DIR, STATE_DIR / "pot2"), PHONE_ROIS, script,
-                                       {"FARM_GREEN_BLOB_RATIO": IPHONE_BLOB_RATIO},
+                                       {"FARM_GREEN_BLOB_RATIO": IPHONE_BLOB_RATIO, "FARM_SPROUT_PALE": IPHONE_PALE},
                                        "{}에 싹이 난 것 같아요", "아이폰 카메라", "iphone")
     WEBCAMS, webcam_envs = pot_watchers((STATE_DIR / "sprout_cam", STATE_DIR / "sprout_cam" / "pot2"), WEBCAM_ROIS, script,
-                                        {"FARM_GREEN_BLOB_MIN": WEBCAM_BLOB_MIN, "FARM_GREEN_BLOB_RATIO": WEBCAM_BLOB_RATIO},
-                                        "위쪽 웹캠: {}에 싹이 난 것 같아 보여요", "위쪽 웹캠", "webcam")
+                                        {"FARM_GREEN_BLOB_MIN": WEBCAM_BLOB_MIN, "FARM_GREEN_BLOB_RATIO": WEBCAM_BLOB_RATIO,
+                                         "FARM_SPROUT_PALE": WEBCAM_PALE},
+                                        "위쪽 웹캠: {}에 싹이 난 것 같아 보여요", "위쪽 웹캠", "webcam", pot_env=WEBCAM_PALE_POTS)
     WEBCAM_STACKS = [stack_runner(IMAGE_PYTHON, script, env) for env in webcam_envs]
 
     def flower_env():
@@ -1163,6 +1317,14 @@ def main():
         threading.Thread(target=webcam_loop, name="farm-webcam", daemon=True).start()
     if FLOWER_MINUTES > 0:
         threading.Thread(target=flower_loop, name="farm-flower", daemon=True).start()
+    if FIRE_SECONDS > 0:
+        fire_script = str(HERE / "fire_check.py")
+        check, draw = fire_runner(IMAGE_PYTHON, fire_script, FIRE_CHECK_ENV), fire_mark_runner(IMAGE_PYTHON, fire_script)
+        side_by_side = compare_runner(IMAGE_PYTHON, fire_script)
+        FIRES = [("iphone", fetch_fresh_jpeg, FireWatch(STATE_DIR / "fire" / "iphone", check, draw, fire_notify, "아이폰 카메라", comparer=side_by_side))]
+        if WEBCAM_SNAPSHOT_URL:
+            FIRES.append(("webcam", fetch_webcam_jpeg, FireWatch(STATE_DIR / "fire" / "webcam", check, draw, fire_notify, "위쪽 웹캠", comparer=side_by_side)))
+        threading.Thread(target=fire_loop, name="farm-fire", daemon=True).start()
     BLOOM = BloomAlarm(STATE_DIR / "bloom.json", notify)
     threading.Thread(target=bloom_loop, name="farm-bloom", daemon=True).start()
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
@@ -1180,6 +1342,8 @@ def main():
              FARM_URL, POLL_SECONDS, LISTEN_HOST, LISTEN_PORT, "켜짐" if TG_TOKEN and TG_CHAT else "꺼짐",
              "설정됨" if TAPO_HOST else "미설정", TIMELAPSE_MINUTES,
              "켜짐" if webcam_timelapse_enabled() else "꺼짐")
+    log.info("화재 감시: 카메라 %s, 열 %s", "{}초마다 {}대".format(FIRE_SECONDS, len(FIRES)) if FIRES else "꺼짐",
+             "{:.0f}°C 이상 또는 5분에 {:.0f}°C 상승".format(FIRE_TEMP_C, FIRE_RISE_C) if HEAT else "꺼짐")
     log.info("싹 감지: %s, 위쪽 웹캠 %s", "{}분마다".format(SPROUT_MINUTES) if SPROUT_MINUTES > 0 else "꺼짐",
              "켜짐" if webcam_enabled() else "꺼짐")
     try:

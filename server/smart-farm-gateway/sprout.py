@@ -130,6 +130,18 @@ def stack_runner(python, script, extra_env, timeout=60):
     return stack
 
 
+def mark_runner(python, script, timeout=60):
+    """sprout_check.py --mark를 실행해 감지한 자리에 원을 친 사진을 만드는 함수. 만들었으면 True."""
+    def draw(photo, out, boxes):
+        args = [python, script, "--mark", str(out), str(photo)] + [",".join(str(int(v)) for v in box) for box in boxes]
+        try:
+            done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+            return json.loads([line for line in done.stdout.splitlines() if line.strip()][-1]).get("ok") is True
+        except (subprocess.TimeoutExpired, OSError, IndexError, ValueError, AttributeError):
+            return False
+    return draw
+
+
 class SproutWatch:
     """움직임 감지식 확인 한 종류(싹 또는 꽃). kind는 알림 종류, label은 알림 문장의 앞부분이다."""
 
@@ -392,6 +404,8 @@ class SproutWatch:
                             zones.append(blob.get("zone"))
                     self.state["detected_at"] = self._stamp()
                     self.state["zones"] = zones
+                    self.state["boxes"] = [blob["box"] for blob in counted if blob.get("box")]   # 알림 사진에 원을 칠 자리
+                    self.state["marks"] = [blob["at"] for blob in counted if blob.get("at")]           # 워치 화면용 (사진 비율)
                     shutil.copyfile(frame, self.found)
                     self._alert_if_allowed(may_alert)
             self.state["last"] = last
