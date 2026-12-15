@@ -37,7 +37,7 @@
  *     못 받으면 10초 뒤 다시 보고, 3분 동안 새 값이 없을 때만 끊김으로 본다
  *   - secrets.h에 OTA_PASSWORD를 적으면 다음 업로드부터 Wi-Fi로 올릴 수 있다
  *
- * LCD(1602, 4비트 연결)에는 2초마다 온습도, 밝기, 토양 %, 상태(OK, LOW 물 부족, ERR 잠김), 시각을 보여 준다.
+ * LCD(1602, 4비트 연결)에는 2초마다 온습도, 밝기, 토양 % 두 개(바질 1/바질 2), 상태(OK, LOW 물 부족, ERR 잠김), 시각을 보여 준다.
  * RGB LED: 초록 정상, 노랑 판단 못 함 (토양 센서 없음, 시각 모름), 빨강 물 부족, 잠김, 흙 마름, 파랑 급수.
  * LCD 라이브러리 없이 직접 구동한다 (라이브러리 설치가 필요 없게).
  *
@@ -72,8 +72,13 @@ const int PIN_PUMP_IB     = 26;
 const int PIN_LED_R       = 18;
 const int PIN_LED_G       = 19;
 const int PIN_LED_B       = 23;
-// 상태 LED 밝기 (0~255). 켤 때 이 세기로 PWM을 낸다. 1은 약 0.4%로 거의 꺼진 것처럼 보인다. 보이게 하려면 4~12로 올린다
-const int LED_LEVEL       = 1;
+// 상태 LED 밝기 (0~255). 켤 때 이 세기로 PWM을 낸다. 1은 약 0.4%로 거의 꺼진 것처럼 보인다.
+// 케이지 조명(조도 센서 값)에 따라 바꾼다: 조명이 켜져 있으면(낮) 묻히지 않게 밝게, 꺼지면(밤) 거의 안 보이게 약하게.
+// 조도 센서 raw는 조명 켬 약 2100, 끔 0이다 (2026-12-07 실측, 2026-12-16 켬 2160). 오르내리는 값이 흔들려도 깜빡이지 않게 두 기준을 둔다.
+const int LED_LEVEL_DAY   = 16;
+const int LED_LEVEL_NIGHT = 1;
+const int LIGHT_ON_RAW    = 1200;   // 이 이상이면 조명이 켜진 것
+const int LIGHT_OFF_RAW   = 400;    // 이 이하로 내려와야 꺼진 것
 // LCD 1602 (RW는 GND에 연결)
 const int PIN_LCD_RS      = 13;
 const int PIN_LCD_E       = 14;
@@ -101,6 +106,7 @@ unsigned long lastMonitor = 0;
 unsigned long lastLcd = 0;
 unsigned long lastWaterRead = 0;
 int lastLight = 0;
+int ledLevel = LED_LEVEL_NIGHT;   // 지금 쓰는 LED 밝기 (updateLedLevel이 조도에 따라 바꾼다)
 int lastWater = 0;
 bool waterLow = false;
 WaterClear waterClear = {false, 0};
@@ -175,9 +181,19 @@ bool climateFresh() {
 // ---------- 출력 ----------
 // 밝기는 analogWrite(PWM)로 낮춘다. digitalWrite는 켜짐/꺼짐뿐이라 너무 밝다
 void setLed(bool r, bool g, bool b) {
-  analogWrite(PIN_LED_R, r ? LED_LEVEL : 0);
-  analogWrite(PIN_LED_G, g ? LED_LEVEL : 0);
-  analogWrite(PIN_LED_B, b ? LED_LEVEL : 0);
+  analogWrite(PIN_LED_R, r ? ledLevel : 0);
+  analogWrite(PIN_LED_G, g ? ledLevel : 0);
+  analogWrite(PIN_LED_B, b ? ledLevel : 0);
+}
+
+// 조도 센서로 LED 밝기를 정한다. 바뀌었으면 true (그때 LED를 다시 켜야 새 밝기가 적용된다)
+bool updateLedLevel() {
+  int next = ledLevel;
+  if (lastLight >= LIGHT_ON_RAW) next = LED_LEVEL_DAY;
+  else if (lastLight <= LIGHT_OFF_RAW) next = LED_LEVEL_NIGHT;
+  if (next == ledLevel) return false;
+  ledLevel = next;
+  return true;
 }
 
 void showStatusLed() {
@@ -249,21 +265,27 @@ void updateWaterState(int water) {
                           WATER_LOW_BELOW, WATER_OK_ABOVE, WATER_CLEAR_MS);
 }
 
-// 윗줄: T온도 H습도 L밝기   아랫줄: S토양% 상태 시:분 (상태: OK, LOW 물 부족, ERR 잠김)
+// 윗줄: T온도 H습도 L밝기   아랫줄: S토양1/토양2 상태 시:분 (상태: OK, LOW 물 부족, ERR 잠김, 토양 %는 2칸이라 100은 99, 못 읽으면 --)
 void lcdShowStatus() {
   char row0[17];
   char row1[17];
   char clock[6] = "--:--";
-  char soil[6] = " --%";
+  char soil[8] = "--/--";
   if (timeReady()) formatTime(clock, sizeof(clock), "%H:%M");
   if (climateFresh()) {
     snprintf(row0, sizeof(row0), "T%4.1f H%2d L%4d", climateTemp, (int)(climateHum + 0.5f), lastLight);
   } else {
     snprintf(row0, sizeof(row0), "T --.- H-- L%4d", lastLight);
   }
-  if (lastVerdict.soilPct >= 0) snprintf(soil, sizeof(soil), "%3d%%", lastVerdict.soilPct);
+  int soil2Pct = soil2Percent(lastSoil2Raw);   // 바질 2 (soil2)
+  if (lastVerdict.soilPct >= 0 || soil2Pct >= 0) {
+    char first[4] = "--", second[4] = "--";
+    if (lastVerdict.soilPct >= 0) snprintf(first, sizeof(first), "%02d", min(lastVerdict.soilPct, 99));
+    if (soil2Pct >= 0) snprintf(second, sizeof(second), "%02d", min(soil2Pct, 99));
+    snprintf(soil, sizeof(soil), "%s/%s", first, second);
+  }
   const char *state = locked ? "ERR" : (waterLow ? "LOW" : "OK");
-  snprintf(row1, sizeof(row1), "S%s %-3s %5s", soil, state, clock);
+  snprintf(row1, sizeof(row1), "S%s %-3s %5s", soil, state, clock);   // 예: S42/38 LOW 22:35 (16칸)
   static unsigned long lastSync = 0;
   if (millis() - lastSync >= LCD_SYNC_INTERVAL_MS) {   // 깨졌어도 곧 돌아오게 한다
     lastSync = millis();
@@ -901,6 +923,7 @@ void setup() {
   wifiBegin();
 
   lastLight = readAveraged(PIN_LIGHT);
+  updateLedLevel();
   readSoil();
   readSoil2();
   lastVerdict.soilPct = soilPercent(farm, lastSoilRaw);
@@ -928,6 +951,7 @@ void loop() {
   if (millis() - lastLcd >= LCD_INTERVAL_MS) {
     lastLcd = millis();
     lastLight = readAveraged(PIN_LIGHT);
+    if (updateLedLevel()) showStatusLed();
     lcdShowStatus();
   }
   controlLoop();
