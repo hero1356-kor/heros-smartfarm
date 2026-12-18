@@ -79,6 +79,44 @@ class ColorChangeCheckTest(unittest.TestCase):
         self.assertFalse(result["smoke"])
 
 
+@unittest.skipIf(Image is None, "Pillow 없음")
+class RedLedOnlyTest(unittest.TestCase):
+    """2026-12-19 06:02 조명이 꺼진 새벽, 빨강 LED 빛만 남은 아주 어두운 화면(밝기 14, R 33 G 6 B 8)을 연기로 잘못 봤다 (흐림 0.308).
+    fixtures/fire/iphone_1219_red_led_*.jpg는 그때 알림 사진의 기준(왼쪽)과 지금(오른쪽)이다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = fire_check.load(FIXTURES / "iphone_1219_red_led_base.jpg")
+        cls.now = fire_check.load(FIXTURES / "iphone_1219_red_led_now.jpg")
+
+    def test_a_dark_scene_lit_only_by_a_red_led_is_not_judged(self):
+        result = fire_check.analyse([self.now, self.now], self.base)
+        self.assertFalse(result["smoke"])
+        self.assertFalse(result["haze"]["evaluated"])
+        self.assertEqual(result["haze"]["skip"], "dark")
+        self.assertGreater(result["luma"], fire_check.HAZE_DARK)          # 밝기만 보면 어둡지 않다고 봤던 화면
+        self.assertLess(fire_check.other_light(self.now), fire_check.HAZE_DARK_OTHER)
+
+    def test_without_the_check_it_is_the_same_false_alarm(self):
+        with mock.patch.object(fire_check, "HAZE_DARK_OTHER", 0):
+            result = fire_check.analyse([self.now, self.now], self.base)
+        self.assertTrue(result["smoke"], result["haze"])                  # 실제 오탐을 그대로 재현한다
+
+    def test_lit_scenes_are_still_judged(self):
+        lit = fire_check.load(FIXTURES / "iphone_2108_lit.jpg")
+        self.assertGreater(fire_check.other_light(lit), 3 * fire_check.HAZE_DARK_OTHER)
+        result = fire_check.analyse([veil(lit, 0.3), veil(lit, 0.3)], lit)
+        self.assertTrue(result["smoke"], result["haze"])                  # 조명 켠 화면의 연기는 여전히 잡는다
+
+    def test_white_dim_scenes_are_still_judged(self):
+        """어두워도 흰빛이면 (초록·파랑이 충분하면) 본다. 웹캠처럼 어두운 화면이 연기를 놓치지 않게."""
+        lit = fire_check.load(FIXTURES / "iphone_2108_lit.jpg")
+        dim = Image.eval(lit, lambda v: int(v * 0.4))
+        self.assertGreater(fire_check.other_light(dim), fire_check.HAZE_DARK_OTHER)
+        result = fire_check.analyse([veil(dim, 0.3, (60, 60, 62))] * 2, dim)
+        self.assertTrue(result["haze"]["evaluated"])
+
+
 class Clock:
     def __init__(self):
         self.now = 1_000_000.0

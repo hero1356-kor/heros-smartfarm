@@ -28,6 +28,7 @@ Pillow가 있는 파이썬으로 실행한다 (게이트웨이 자체는 표준 
   손·종이가 가린 경우는 빠진다. 평평한 곳(철망도 물체도 없는 벽)은 흐려져도 알 수 없어서 세지 않는다.
   구조가 있는 블록 중 흐려진 블록의 비율이 HAZE_SCORE 이상이면 연기 의심이다. 조명이 꺼진 어두운 사진(기준 또는 지금)은 보지 않는다
   (밤에는 못 본다). 기준 사진이 없어도 못 본다. 전체 밝기가 달라졌다고 건너뛰지는 않는다 (연기가 어두운 화면을 밝히는 것과 구분되지 않는다).
+  초록·파랑이 거의 없고 빨강뿐인 화면(조명이 꺼지고 빨강 LED 빛만 남음)도 어두운 것으로 보고 건너뛴다 (노이즈에 흐림 점수가 흔들린다).
   빛 색이 크게 바뀌었으면 건너뛴다 (조명이 바뀐 것이다. 연기는 그 자리의 빛을 흩뜨려서 색을 거의 바꾸지 않는다). 건너뛴 까닭은 haze.skip.
 - 진짜 불·연기는 시험할 수 없어서, 합성 불꽃·연기 사진으로 기준을 잡고 오탐은 지난 타임랩스 사진과 실시간 사진으로 맞췄다 (README)
 """
@@ -62,6 +63,8 @@ HAZE_R_MIN = 0.80                 # 기준 사진과의 상관 (같은 장면)
 HAZE_SCORE = 0.30                 # 구조 있는 블록 중 흐려진 비율
 HAZE_MIN_BLOCKS = 6               # 구조 있는 블록이 이보다 적으면 판단하지 않는다
 HAZE_DARK = 12                    # 전체 평균 밝기(0~255)가 이보다 어두우면 조명이 꺼진 것
+HAZE_DARK_OTHER = 12              # 초록·파랑 평균 밝기가 이보다 어두우면(빨강 LED 빛만 남은 화면) 어두운 것으로 본다.
+                                  # 2026-12-19 06:02 조명이 꺼진 새벽 화면(밝기 14, R 33 G 6 B 8)을 연기로 잘못 봤다. 조명 켠 화면은 G·B가 수십이다
 COMPARE_SIDE = 800                # 비교 사진 한 쪽의 긴 변
 MARK_COLOR = (0, 220, 255)        # 불꽃 위에서 눈에 띄도록 청록
 MARK_PAD = 0.03
@@ -115,6 +118,13 @@ def tint(image):
     from PIL import ImageStat
     r, _, b = ImageStat.Stat(image.convert("RGB").resize((64, 64))).mean[:3]
     return math.log((r + 4) / (b + 4))
+
+
+def other_light(image):
+    """초록·파랑 평균 밝기(0~255). 빨강 LED 빛만 남은 어두운 화면은 이 값이 아주 낮다."""
+    from PIL import ImageStat
+    _, g, b = ImageStat.Stat(image.convert("RGB").resize((64, 64))).mean[:3]
+    return (g + b) / 2
 
 
 def grow(mask, size):
@@ -234,7 +244,7 @@ def analyse(frames, baseline=None, limits=None):
     smoke = {"evaluated": False, "score": 0.0, "structured": 0, "hazed": 0, "smoke": False, "cells": []}
     if baseline is None:
         smoke["skip"] = "no_baseline"
-    elif luma < HAZE_DARK or base_luma < HAZE_DARK:
+    elif luma < HAZE_DARK or base_luma < HAZE_DARK or min(other_light(frames[-1]), other_light(baseline)) < HAZE_DARK_OTHER:
         smoke["skip"] = "dark"
     elif color_changed:     # 빛 색이 바뀌면 조명이 바뀐 것: 대비가 달라져 흐려 보여도 연기가 아니다
         smoke["skip"] = "color"
