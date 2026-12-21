@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -391,9 +391,57 @@ class WatchTest(unittest.TestCase):
         w.check(self.frame, "2026-11-29")
         w.check(self.frame, "2026-11-29")
         self.assertEqual(len(notes), 1)                           # 두 번 연속이면 한 번만 알린다
-        self.assertIn("아이폰 카메라 위치가 바뀌었어요", notes[0])
+        self.assertIn("아이폰 카메라 위치가 크게 바뀌었어요", notes[0])
         self.assertEqual(len(self.sent), 1)                       # 싹 알림은 그대로 한 번
         self.assertTrue(w.detected())                             # 확인 결과는 되돌리지 않는다
+        self.assertEqual(w.status()["moved"], 1)                  # 알린 뒤 세 번째 사진부터 다시 센다 (같은 알림이 바로 되풀이되지 않는다)
+
+    def detected_watch(self, notes, clock):
+        w = sprout.SproutWatch(self.dir, self.runner, lambda kind, msg: self.sent.append((kind, msg)),
+                               now=lambda: clock[0], camera="위쪽 웹캠", camera_notify=notes.append)
+        self.results = [self.seen(), self.seen("중앙"), self.seen("중앙"), self.seen("중앙")]
+        for _ in range(4):
+            w.check(self.frame, "2026-11-29")
+        self.assertTrue(w.detected())
+        return w
+
+    def test_slow_drift_after_the_sprout_alert_is_not_reported(self):
+        """12/21 웹캠: 일치도가 날마다 조금씩 떨어져 0.90 아래가 돼도(작은 어긋남) 알리지 않고 기준 사진만 새로 바꾼다."""
+        notes, clock = [], [datetime(2026, 12, 5, 9, 0)]
+        w = self.detected_watch(notes, clock)
+        drift = {"ok": True, "bright": 70, "match": 0.86, "moved": True, "shift": [5, 8], "size": [1600, 1200]}
+        for _ in range(6):
+            self.results = [dict(drift)]
+            w.check(self.frame, "2026-11-29")
+        self.assertEqual(notes, [])
+        self.assertEqual(w.status()["moved"], 0)
+        self.assertFalse(w.status()["needs_roi"])
+        before = w.status()["baseline_at"]
+        clock[0] += timedelta(hours=25)
+        self.results = [dict(drift)]
+        w.check(self.frame, "2026-11-29")
+        self.assertNotEqual(w.status()["baseline_at"], before)    # 하루가 지나면 기준 사진을 새로 바꿔 어긋남을 따라간다
+        self.assertEqual(w.status()["last"].get("refreshed"), "기준 사진을 새로 바꿈")
+        self.assertEqual(notes, [])
+
+    def test_a_big_shift_alone_is_reported_once(self):
+        notes, clock = [], [datetime(2026, 12, 5, 9, 0)]
+        w = self.detected_watch(notes, clock)
+        jump = {"ok": True, "bright": 70, "match": 0.95, "moved": True, "shift": [60, 0], "size": [1600, 1200]}   # 3.75%
+        self.results = [dict(jump), dict(jump), dict(jump)]
+        for _ in range(3):
+            w.check(self.frame, "2026-11-29")
+        self.assertEqual(len(notes), 1)
+
+    def test_one_big_reading_is_not_reported(self):
+        notes, clock = [], [datetime(2026, 12, 5, 9, 0)]
+        w = self.detected_watch(notes, clock)
+        big = {"ok": True, "bright": 70, "match": 0.5, "moved": True, "shift": [0, 0], "size": [1600, 1200]}
+        calm = {"ok": True, "bright": 70, "match": 0.99, "moved": False, "shift": [0, 0], "size": [1600, 1200]}
+        self.results = [dict(big), dict(calm), dict(big), dict(calm)]
+        for _ in range(4):
+            w.check(self.frame, "2026-11-29")
+        self.assertEqual(notes, [])                               # 손이 잠깐 가린 것 같은 한 번짜리는 알리지 않는다
 
     def test_re_aim_after_detection_takes_a_new_baseline(self):
         w = self.watch()

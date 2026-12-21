@@ -36,6 +36,11 @@ STACK_PAUSE = 1.5      # 사진 사이 간격(초)
 MOVED_CONFIRM = 2      # 카메라가 옮겨졌다고 보는 연속 횟수 (손이 잠깐 가리는 것과 구분)
 MOVED_GIVE_UP = 4      # 자동으로 찾는 카메라도 이만큼 못 맞추면 직접 지정을 부탁한다
 SAME_ROI = 0.75        # 두 영역이 이만큼 겹치면 같은 자리
+# 싹을 확인한 뒤의 위치 감시: 천천히 어긋나는 것(웹캠이 처지거나 잎이 자라 장면이 달라지는 것)은 알리지 않고,
+# 갑자기 크게 옮겨진 것만 한 번 알린다. 작은 어긋남은 기준 사진을 하루마다 새로 바꿔 따라간다 (12/21 웹캠 일치도 12/13 0.998 → 12/21 0.64)
+BIG_MATCH = 0.75       # 화분 밖 장면의 일치도가 이보다 낮으면 크게 옮긴 것
+BIG_SHIFT = 0.03       # 화분이 사진 가로의 이만큼 움직였으면 크게 옮긴 것
+REBASE_HOURS = 24      # 크게 옮기지 않았을 때 기준 사진을 새로 바꾸는 간격
 
 
 def _env(extra_env):
@@ -328,11 +333,38 @@ class SproutWatch:
                 self.state.update(has_baseline=True, baseline_at=self._stamp(), moved=0, needs_roi=False,
                                   candidate_roi=None)
                 last["skipped"] = "기준 사진으로 저장"
-            elif result.get("moved"):
-                self._camera_moved(frame, last)
+            elif self._big_move(result):
+                self._camera_jumped(frame, last)
             else:
                 self.state.update(moved=0, needs_roi=False, candidate_roi=None)
+                age = self._baseline_age_hours()
+                if age is None or age >= REBASE_HOURS:
+                    shutil.copyfile(frame, self.baseline)
+                    self.state["baseline_at"] = self._stamp()
+                    last["refreshed"] = "기준 사진을 새로 바꿈"
         self.state["last"] = last
+
+    @staticmethod
+    def _big_move(result):
+        """싹을 확인한 뒤의 위치 감시: 크게 옮긴 것인지. 작은 어긋남(moved만 켜진 것)은 크게 보지 않는다."""
+        match = result.get("match")
+        if isinstance(match, (int, float)) and match < BIG_MATCH:
+            return True
+        size, shift = result.get("size"), result.get("shift")
+        if size and shift and size[0]:
+            return max(abs(shift[0]), abs(shift[1])) >= BIG_SHIFT * size[0]
+        return False
+
+    def _camera_jumped(self, frame, last):
+        """크게 옮겨진 것: 두 번 연속이면 한 번 알리고, 지금 모습을 새 기준으로 삼아 계속 본다 (같은 알림이 되풀이되지 않게)."""
+        self.state["moved"] = self.state.get("moved", 0) + 1
+        last["skipped"] = "카메라 위치가 크게 달라짐"
+        if self.state["moved"] < MOVED_CONFIRM:
+            return
+        shutil.copyfile(frame, self.baseline)
+        self.state.update(baseline_at=self._stamp(), moved=0, needs_roi=False, candidate_roi=None)
+        last["refreshed"] = "기준 사진을 새로 바꿈"
+        self._tell_camera("{} 위치가 크게 바뀌었어요. 지금 모습을 새 기준으로 삼아 계속 볼게요. 싹은 이미 확인했으니 확인은 멈추지 않아요.".format(self.camera))
 
     def detected(self):
         return bool(self.state.get("detected_at"))

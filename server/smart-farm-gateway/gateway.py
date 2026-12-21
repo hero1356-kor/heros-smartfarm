@@ -21,6 +21,7 @@ import queue
 import re
 import signal
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -121,6 +122,14 @@ FIRE_CHECK_ENV = {k: ENV[k] for k in ("FARM_FIRE_NEW_MIN", "FARM_FIRE_FLICKER_MI
 # Pillow가 있는 파이썬 (예: 다른 프로젝트 venv의 bin/python). 비우면 게이트웨이와 같은 파이썬
 IMAGE_PYTHON = ENV.get("FARM_IMAGE_PYTHON") or sys.executable
 STATE_DIR = HERE / "state"
+# 성장 그래프: 타임랩스 사진에서 화분마다 초록 면적을 잰다. 영역은 사진 크기 비율 x,y,w,h (왼쪽 화분부터 ';'로 잇는다)
+GROWTH_ROIS = ENV.get("FARM_GROWTH_ROIS") or "0.042,0.651,0.444,0.234;0.486,0.651,0.444,0.234"
+# 이 날짜(YYYYMMDD)부터의 사진만 그래프에 쓴다. 바질을 심은 날 (그 전은 봉선화 자리라 그래프가 길게 평평해진다)
+GROWTH_FROM = ENV.get("FARM_GROWTH_FROM") or "20261213"
+# 싹 카운터: 같은 사진·영역으로 화분마다 싹이 난 자리를 세고, 새 자리가 생기면 알린다. 0이면 끈다
+SPROUT_COUNT = ENV.get("FARM_SPROUT_COUNT", "1") != "0"
+SPROUT_COUNT_SECONDS = 300
+SPROUT_COUNT_LIVE_HOURS = 3      # 이 시간 안에 찍힌 사진에서 생긴 자리만 알린다 (처음 켤 때 지난 사진으로 알림이 쏟아지지 않게)
 # 조명: Tapo 플러그 주소가 있어야 실제로 켜고 끈다. 계정 정보는 tapo_plug.py만 읽는다
 LIGHT_PATH = HERE / ENV.get("FARM_LIGHT", "state/light.json")
 TAPO_HOST = ENV.get("FARM_TAPO_HOST", "")
@@ -899,6 +908,86 @@ def fire_status():
             "cameras": cameras, "heat": heat, "cutoff_enabled": FIRE_CUTOFF, "lock": lock}
 
 
+GROWTH_LOCK = threading.Lock()
+GROWTH_MEMO = {"at": 0.0, "body": None}
+
+
+def growth_payload(now=None, run=None):
+    """성장 그래프 자료. 사진을 재는 일은 Pillow가 있는 파이썬에 맡기고, 결과는 2분 동안 그대로 쓴다."""
+    now = time.time() if now is None else now
+    with GROWTH_LOCK:
+        if GROWTH_MEMO["body"] is not None and now - GROWTH_MEMO["at"] < 120:
+            return GROWTH_MEMO["body"]
+        run = run or (lambda: subprocess.run(
+            [IMAGE_PYTHON, str(HERE / "growth_check.py"), str(TIMELAPSE_DIR), str(STATE_DIR / "growth_cache.json"), GROWTH_ROIS],
+            capture_output=True, text=True, timeout=240).stdout)
+        try:
+            result = json.loads(run() or "{}")
+        except Exception:
+            log.exception("성장 측정 실패")
+            result = {"error": "성장을 재지 못했어요"}
+        if "error" not in result:
+            result["points"] = [p for p in result.get("points", []) if p["day"] >= GROWTH_FROM]
+            for point in result["points"]:
+                day, clock = point["day"], point["time"]
+                point["ts"] = int(datetime(int(day[:4]), int(day[4:6]), int(day[6:]), int(clock[:2]), int(clock[3:]), tzinfo=KST).timestamp())
+            GROWTH_MEMO.update(at=now, body=result)
+        return result
+
+
+SPROUT_COUNT_LOCK = threading.Lock()
+
+
+def sprout_count_run(now=None, run=None):
+    """싹 카운터를 한 번 돌린다 (새 사진만 본다). 결과 JSON을 돌려준다. 처음에는 지난 사진을 훑느라 1~2분 걸린다."""
+    now = time.time() if now is None else now
+    run = run or (lambda live_after: subprocess.run(
+        [IMAGE_PYTHON, str(HERE / "sprout_count.py"), str(TIMELAPSE_DIR), str(STATE_DIR / "sprout_count.json"), GROWTH_ROIS,
+         GROWTH_FROM, str(live_after), str(STATE_DIR)], capture_output=True, text=True, timeout=900).stdout)
+    with SPROUT_COUNT_LOCK:
+        try:
+            return json.loads(run(now - SPROUT_COUNT_LIVE_HOURS * 3600) or "{}")
+        except Exception:
+            log.exception("싹 카운터 실패")
+            return {"error": "싹 카운터를 돌리지 못했어요"}
+
+
+def announce_new_sprouts(result, send=None):
+    """새로 센 자리가 있으면 화분마다 한 번 알린다. 새 자리에 원을 친 화분 사진을 붙인다."""
+    send = send or notify
+    by_pot = {}
+    for event in result.get("events", []):
+        if event.get("live"):
+            by_pot.setdefault(event["pot"], []).append(event)
+    for pot, events in sorted(by_pot.items()):
+        last = events[-1]
+        name = POT_NAMES[pot - 1] if 0 < pot <= len(POT_NAMES) else "{}번 화분".format(pot)
+        stamp = last["name"]
+        send("sprout_new", "새싹이 또 났어요! {} 싹이 난 자리가 {}곳이 됐어요 (사진 {}:{}). 사진의 파란 원이 새로 난 자리예요.".format(
+            name, last["count"], stamp[9:11], stamp[11:13]), photo=STATE_DIR / "sprout_count_pot{}.jpg".format(pot))
+
+
+def sprout_count_status():
+    """화분마다 센 싹 자리 수 (웹용). 아직 안 돌았으면 빈 목록."""
+    try:
+        data = json.loads((STATE_DIR / "sprout_count.json").read_text())
+        return {"enabled": SPROUT_COUNT, "processed": data.get("processed"),
+                "pots": [{"count": len(p.get("sites", [])), "sites": p.get("sites", [])} for p in data.get("pots", [])]}
+    except (OSError, ValueError):
+        return {"enabled": SPROUT_COUNT, "processed": None, "pots": []}
+
+
+def sprout_count_loop():
+    while not stop_event.is_set():
+        try:
+            result = sprout_count_run()
+            if "error" not in result:
+                announce_new_sprouts(result)
+        except Exception:
+            log.exception("싹 카운터 루프 실패")
+        stop_event.wait(SPROUT_COUNT_SECONDS)
+
+
 def bloom_loop():
     """꽃 예상일은 날짜만 보므로 한 시간마다 확인하면 충분하다."""
     while not stop_event.is_set():
@@ -1070,6 +1159,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "카메라 사진을 가져오지 못했어요"}, 503)
             elif url.path == "/api/observed":
                 self.send_json(observed_payload())
+            elif url.path == "/api/sprout/count":
+                self.send_json(sprout_count_status())
+            elif url.path == "/api/growth":
+                result = growth_payload()
+                self.send_json(result, 503 if "error" in result else 200)
             elif url.path == "/api/bloom":
                 self.send_json(BLOOM.status(load_plant()))
             elif url.path == "/api/sprout":
@@ -1325,6 +1419,8 @@ def main():
         if WEBCAM_SNAPSHOT_URL:
             FIRES.append(("webcam", fetch_webcam_jpeg, FireWatch(STATE_DIR / "fire" / "webcam", check, draw, fire_notify, "위쪽 웹캠", comparer=side_by_side)))
         threading.Thread(target=fire_loop, name="farm-fire", daemon=True).start()
+    if SPROUT_COUNT:
+        threading.Thread(target=sprout_count_loop, name="farm-sprout-count", daemon=True).start()
     BLOOM = BloomAlarm(STATE_DIR / "bloom.json", notify)
     threading.Thread(target=bloom_loop, name="farm-bloom", daemon=True).start()
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)

@@ -331,6 +331,7 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
         "shift": [shift_x, shift_y],
         "match": None if match is None else round(match, 3),
         "moved": moved_camera,
+        "size": [width, height],
         "blob_min": smallest,
     }
 

@@ -270,6 +270,7 @@
   .card { padding: var(--s3) var(--s3) var(--s2); min-width: 0; }
   .card h3 { font: 700 var(--fs-md)/1.25 var(--sans); margin: 0 0 var(--s1); display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); }
   .card h3 .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--c); vertical-align: 1px; }
+  .growth-legend { margin: var(--s1) 0 0; font: 600 var(--fs-xs)/1.4 var(--sans); }
   .card h3 span.r { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 600; font-size: var(--fs-xs); }
   .legend { display: flex; flex-wrap: wrap; gap: 2px var(--s3); align-items: center; margin: 0 0 var(--s1); color: var(--muted); font-size: var(--fs-xs); }
   .legend b { font-weight: 700; color: var(--ink-2); }
@@ -509,6 +510,7 @@
     <div class="card" style="--c: var(--sky)"><h3><span><i class="sw"></i>공기 중 습도</span><span class="r">상대습도 %</span></h3><div id="cHum"></div></div>
     <div class="card" style="--c: var(--soil)"><h3><span><i class="sw"></i>바질 1 토양 수분</span><span class="r">흙 속 물기 %, 점선 아래면 급수</span></h3><div id="cSoil"></div></div>
     <div class="card" id="cardSoil2" style="--c: var(--soil)" hidden><h3><span><i class="sw"></i>바질 2 토양 수분</span><span class="r">흙 속 물기 %, 점선 아래면 말랐다고 알림</span></h3><div id="cSoil2"></div></div>
+    <div class="card" id="cardGrowth" style="--c: var(--sage)" hidden><h3><span><i class="sw"></i>바질 성장</span><span class="r">사진에서 잎(초록)이 차지하는 면적 %, 낮 시간 사진</span></h3><div id="cGrowth"></div><p class="growth-legend" id="growthLegend"></p></div>
     <div class="card" style="--c: var(--amber)"><h3><span><i class="sw"></i>빛</span><span class="r">조명이 켜지면 올라가요</span></h3><div id="cLight"></div></div>
     <div class="card" style="--c: var(--sage)"><h3><span><i class="sw"></i>물통</span><span class="r">점선 아래면 물 부족</span></h3><div id="cWater"></div></div>
   </div>
@@ -1366,6 +1368,77 @@
       ctx.fill();
     });
     ctx.restore();
+    attachScrub(el, { canvas, width, height, left, top, graphWidth, graphHeight, series, leftAxis, rightAxis, t0, span, xOf, yOf, ink,
+                      unit: spec.unit || '', decimals: spec.decimals, label: spec.label || '' });
+  }
+  /* 그래프를 터치(또는 마우스)하면 그 시각의 값을 보여 주고, 옆으로 끌면 따라 움직인다. 세로로 끌면 페이지가 그대로 스크롤된다 */
+  function attachScrub(el, g) {
+    el.style.position = 'relative';
+    const over = document.createElement('canvas');
+    over.setAttribute('aria-hidden', 'true');
+    over.style.cssText = `position:absolute;left:0;top:0;width:100%;height:${g.canvas.clientHeight || g.height}px;touch-action:pan-y;cursor:crosshair`;   // 바탕 그래프와 같은 크기로 겹친다
+    over.width = g.canvas.width;
+    over.height = g.canvas.height;
+    el.appendChild(over);
+    const ctx = over.getContext('2d');
+    const dpr = over.width / g.width;
+    const fmt = (v) => {
+      const d = g.decimals !== undefined ? g.decimals : (Math.abs(v) >= 100 ? 0 : 1);
+      return Number(v).toFixed(d);
+    };
+    const nearest = (points, ts) => {
+      let best = points[0];
+      for (const p of points) if (Math.abs(p[0] - ts) < Math.abs(best[0] - ts)) best = p;
+      return best;
+    };
+    function draw(ts) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, g.width, g.height);
+      if (ts === undefined) return;
+      const picks = g.series.map((s) => ({ s, p: nearest(s.points, ts), axis: s.side === 'right' && g.rightAxis ? g.rightAxis : g.leftAxis }));
+      const x = g.xOf(picks[0].p[0]);
+      ctx.strokeStyle = withAlpha(g.ink, 0.7);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(x, g.top); ctx.lineTo(x, g.top + g.graphHeight); ctx.stroke();
+      ctx.setLineDash([]);
+      for (const { s, p, axis } of picks) {
+        const px = g.xOf(p[0]), py = g.yOf(p[1], axis);
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = s.color;
+        ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+      }
+      const when = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(picks[0].p[0] * 1000));
+      const lines = [{ text: when, color: null }].concat(picks.map(({ s, p }) => ({ text: `${s.name ? s.name + ' ' : ''}${fmt(p[1])}${g.unit}`, color: s.color })));
+      ctx.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      const lineH = 18, pad = 8;
+      const boxW = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + pad * 2 + 12;
+      const boxH = lines.length * lineH + pad;
+      const bx = x > g.width / 2 ? x - boxW - 10 : x + 10;
+      const by = g.top + 4;
+      ctx.fillStyle = 'rgba(20,20,20,0.92)';
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(bx, by, boxW, boxH, 8) : ctx.rect(bx, by, boxW, boxH); ctx.fill();
+      lines.forEach((l, i) => {
+        const y = by + pad / 2 + lineH * i + lineH / 2;
+        if (l.color) { ctx.fillStyle = l.color; ctx.beginPath(); ctx.arc(bx + pad + 3, y, 3.5, 0, Math.PI * 2); ctx.fill(); }
+        ctx.fillStyle = '#f4f2ea';
+        ctx.fillText(l.text, bx + pad + (l.color ? 12 : 0), y);
+      });
+      el._cursorTs = ts;
+    }
+    function at(event) {
+      const rect = over.getBoundingClientRect();
+      const x = (event.clientX - rect.left) * (g.width / rect.width);
+      const clamped = Math.min(g.left + g.graphWidth, Math.max(g.left, x));
+      draw(g.t0 + g.span * (clamped - g.left) / g.graphWidth);
+    }
+    over.addEventListener('pointerdown', (e) => { try { over.setPointerCapture(e.pointerId); } catch (err) { /* 마우스가 아니면 없어도 된다 */ } at(e); });
+    over.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) at(e); });
+    over.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { el._cursorTs = undefined; draw(undefined); } });
+    if (el._cursorTs !== undefined) draw(el._cursorTs);      // 새로 그려도(자동 새로고침) 보던 자리를 유지한다
   }
   let lastRowsForCharts = [];
   function drawCharts(rows) {
@@ -1374,16 +1447,16 @@
     const ink = c('--muted');
     const percent = { floor: 0, cap: 100 };
     paintChart($('cTemp'), {
-      label: '기온', ink: ink,
-      series: [{ points: seriesPoints(rows, 'temp'), color: c('--clay'), fine: true }],
+      label: '기온', ink: ink, unit: '°C', decimals: 1,
+      series: [{ points: seriesPoints(rows, 'temp'), color: c('--clay'), fine: true, name: '기온' }],
     });
     const dryLine = lastData.auto && has(lastData.auto.dry_below_pct) ? lastData.auto.dry_below_pct : undefined;
     paintChart($('cHum'), {
-      label: '공기 습도', ink: ink,
+      label: '공기 습도', ink: ink, unit: '%', decimals: 0,
       series: [Object.assign({ points: seriesPoints(rows, 'humidity'), color: c('--sky') }, percent)],
     });
     paintChart($('cSoil'), {
-      label: '바질 1 토양 수분', ink: ink,
+      label: '바질 1 토양 수분', ink: ink, unit: '%', decimals: 0,
       series: [Object.assign({ points: seriesPoints(rows, 'soil_pct'), color: c('--soil') }, percent)],
       line: Number.isFinite(dryLine) ? { value: dryLine, side: 'left', color: c('--soil') } : null,
     });
@@ -1391,20 +1464,51 @@
     $('cardSoil2').hidden = !hasSoil2Rows;
     if (hasSoil2Rows) {
       paintChart($('cSoil2'), {
-        label: '바질 2 토양 수분', ink: ink,
+        label: '바질 2 토양 수분', ink: ink, unit: '%', decimals: 0,
         series: [Object.assign({ points: seriesPoints(rows, 'soil2_pct'), color: c('--soil') }, percent)],
         line: Number.isFinite(dryLine) ? { value: dryLine, side: 'left', color: c('--soil') } : null,
       });
     }
     paintChart($('cLight'), {
-      label: '빛', ink: ink,
+      label: '빛', ink: ink, unit: '', decimals: 0,
       series: [{ points: seriesPoints(rows, 'light'), color: c('--amber'), floor: 0 }],
     });
     if (SHOW_WATER) paintChart($('cWater'), {
-      label: '물통', ink: ink,
+      label: '물통', ink: ink, unit: '', decimals: 0,
       series: [{ points: seriesPoints(rows, 'water'), color: c('--sage'), floor: 0 }],
       line: { value: WATER_LOW, side: 'left', color: c('--sage') },
     });
+  }
+
+  /* 성장 그래프: 두 화분의 초록 면적을 한 그래프에 그린다. 기간 버튼과 상관없이 전체 기간을 보여 준다 */
+  async function drawGrowth() {
+    const card = $('cardGrowth');
+    try {
+      const g = await getJson('/api/growth');
+      const sc = await getJson('/api/sprout/count').catch(() => null);
+      const css = getComputedStyle(document.documentElement);
+      const c = (name) => css.getPropertyValue(name).trim();
+      const colors = [c('--soil'), c('--sky')];
+      const names = ['왼쪽 화분(바질 1)', '오른쪽 화분(바질 2)'];
+      const pts = (g.points || []).filter((p) => Array.isArray(p.pots));
+      if (pts.length < 2) { card.hidden = true; return; }
+      card.hidden = false;
+      const series = names.map((_, i) => ({
+        points: pts.filter((p) => has(p.pots[i])).map((p) => [p.ts, p.pots[i]]), color: colors[i], floor: 0, fine: true, name: i === 0 ? '왼쪽' : '오른쪽',
+      }));
+      paintChart($('cGrowth'), { label: '바질 성장', ink: c('--muted'), unit: '%', decimals: 2, series });
+      const last = pts[pts.length - 1];
+      const legend = $('growthLegend');
+      legend.textContent = '';
+      names.forEach((n, i) => {
+        if (!has(last.pots[i])) return;
+        const span = document.createElement('span');
+        span.style.color = colors[i];
+        const sites = sc && sc.pots && sc.pots[i] ? ` · 싹 ${sc.pots[i].count}곳` : '';
+        span.textContent = `● ${n} ${last.pots[i].toFixed(1)}%${sites}  `;
+        legend.appendChild(span);
+      });
+    } catch (e) { card.hidden = true; }
   }
 
   async function getJson(path) {
@@ -1461,6 +1565,7 @@
 
       lastRowsForCharts = rows;
       drawCharts(rows);
+      drawGrowth();
 
       const list = $('events');
       list.textContent = '';
