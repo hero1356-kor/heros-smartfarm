@@ -295,3 +295,42 @@ class LightStateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(Image is None, "Pillow 없음")
+class CameraShiftTest(unittest.TestCase):
+    """2026-12-19 21:45 웹캠이 평소 사진보다 320점 사진에서 1~2점 어긋난 채 흐림 점수 0.31로 연기 경보(조명 차단)를 냈다.
+    fixtures/fire/webcam_1219_*: 그날 21:00 기준 사진과 21:45 사진을 320점으로 줄인 것."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = fire_check.load(FIXTURES / "webcam_1219_2100_base.jpg")
+        cls.now = fire_check.load(FIXTURES / "webcam_1219_2145_shifted.jpg")
+
+    def test_the_small_shift_alone_is_the_false_alarm_without_alignment(self):
+        with mock.patch.object(fire_check, "ALIGN_REACH", 0):
+            result = fire_check.analyse([self.now] * 3, self.base)
+        self.assertGreaterEqual(result["haze"]["score"], 0.30)
+        self.assertTrue(result["smoke"])
+
+    def test_aligned_it_is_calm(self):
+        result = fire_check.analyse([self.now] * 3, self.base)
+        self.assertFalse(result["smoke"])
+        self.assertLess(result["haze"]["score"], 0.1)
+        self.assertNotEqual(result["haze"]["shift"], [0, 0])
+
+    def test_real_smoke_is_still_seen_even_when_the_picture_is_shifted(self):
+        smoky = veil(self.now, 0.4)
+        result = fire_check.analyse([smoky] * 3, self.base)
+        self.assertTrue(result["smoke"])
+
+    def test_same_picture_is_not_moved(self):
+        shifted, moved = fire_check.align(self.base, self.base)
+        self.assertEqual(moved, (0, 0))
+        self.assertIs(shifted, self.base)
+
+    def test_a_shift_beyond_the_reach_is_left_alone(self):
+        from PIL import ImageChops
+        far = ImageChops.offset(self.base, 12, 0)
+        _, moved = fire_check.align(far, self.base)
+        self.assertEqual(moved, (0, 0))

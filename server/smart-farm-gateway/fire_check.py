@@ -62,6 +62,8 @@ HAZE_V_MIN = 0.10                 # 덧씌운 뿌연 빛이 지금 밝기의 이
 HAZE_R_MIN = 0.80                 # 기준 사진과의 상관 (같은 장면)
 HAZE_SCORE = 0.30                 # 구조 있는 블록 중 흐려진 비율
 HAZE_MIN_BLOCKS = 6               # 구조 있는 블록이 이보다 적으면 판단하지 않는다
+ALIGN_REACH = 3                   # 지금 사진을 평소 사진에 맞출 때 이만큼(점)까지 밀어 본다. 웹캠이 조금씩 움직여도 철망 무늬가 어긋나 연기로 보이지 않게
+                                  # (2026-12-19 21:45 웹캠: 320점 사진에서 1점만 어긋나도 흐림 점수가 0.0 → 0.31)
 HAZE_DARK = 12                    # 전체 평균 밝기(0~255)가 이보다 어두우면 조명이 꺼진 것
 HAZE_DARK_OTHER = 12              # 초록·파랑 평균 밝기가 이보다 어두우면(빨강 LED 빛만 남은 화면) 어두운 것으로 본다.
                                   # 2026-12-19 06:02 조명이 꺼진 새벽 화면(밝기 14, R 33 G 6 B 8)을 연기로 잘못 봤다. 조명 켠 화면은 G·B가 수십이다
@@ -165,6 +167,30 @@ def components(mask):
     return found
 
 
+def align(now, base, reach=None):
+    """now를 base에 가장 잘 겹치는 자리로 가로세로 reach점 안에서 밀어 (사진, (dx, dy))를 돌려준다. 이득이 거의 없거나 reach를 넘게 움직였으면 그대로 둔다."""
+    from PIL import ImageChops, ImageStat
+    reach = ALIGN_REACH if reach is None else reach
+    width, height = base.size
+    if reach <= 0 or now.size != base.size or width <= reach * 4 or height <= reach * 4:
+        return now, (0, 0)
+    box = (reach, reach, width - reach, height - reach)
+    ref = base.convert("L").crop(box)
+    gray = now.convert("L")
+    zero = ImageStat.Stat(ImageChops.difference(ref, gray.crop(box))).mean[0]
+    best, best_diff = (0, 0), zero
+    for dy in range(-reach, reach + 1):
+        for dx in range(-reach, reach + 1):
+            if dx == 0 and dy == 0:
+                continue
+            diff = ImageStat.Stat(ImageChops.difference(ref, ImageChops.offset(gray, dx, dy).crop(box))).mean[0]
+            if diff < best_diff:
+                best, best_diff = (dx, dy), diff
+    if best == (0, 0) or best_diff > zero * 0.9 or max(abs(best[0]), abs(best[1])) >= reach:
+        return now, (0, 0)      # 이득이 없거나, 밀 수 있는 끝까지 가야 맞는다면 더 크게 움직인 것이라 맞추지 않는다
+    return ImageChops.offset(now, best[0], best[1]), best
+
+
 def haze(now, base, limits=None):
     """뿌옇게 흐려진 정도. now, base: 같은 크기의 PIL 사진 (지금, 평소). 블록마다 지금 = a x 평소 + b 로 맞춰 본다."""
     limits = limits or settings()
@@ -249,7 +275,10 @@ def analyse(frames, baseline=None, limits=None):
     elif color_changed:     # 빛 색이 바뀌면 조명이 바뀐 것: 대비가 달라져 흐려 보여도 연기가 아니다
         smoke["skip"] = "color"
     else:                   # 밝기만 바뀐 때는 본다: 연기는 어두운 곳을 밝히지만 노출 변화는 a만 바꾼다
-        smoke = haze(frames[-1], baseline.resize(frames[-1].size), limits)
+        base_fit = baseline.resize(frames[-1].size)
+        steady, moved = align(frames[-1], base_fit)
+        smoke = haze(steady, base_fit, limits)
+        smoke["shift"] = list(moved)
     return {"ok": True, "flame": bool(blobs), "smoke": bool(smoke.get("smoke")), "haze": {k: v for k, v in smoke.items() if k != "cells"},
             "light_changed": light_changed, "color_changed": color_changed,
             "tint": round(tint_ratio, 2) if tint_ratio is not None else None, "luma": round(luma, 1),
