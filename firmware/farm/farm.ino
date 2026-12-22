@@ -50,6 +50,7 @@
 #include <WebServer.h>
 #include <HTTPClient.h>
 #include <ArduinoOTA.h>
+#include <Update.h>
 #include <Preferences.h>
 #include <time.h>
 #include "rules.h"
@@ -419,10 +420,13 @@ void pulseSeries(unsigned long ms) {
 }
 
 // ---------- 네트워크 ----------
+bool useFallbackWifi = false;
+
 void wifiBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(DEVICE_NAME);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  useFallbackWifi = false;
+  WiFi.begin(WIFI_PRIMARY_SSID, WIFI_PRIMARY_PASSWORD);
   lastWifiTry = millis();
 }
 
@@ -450,6 +454,7 @@ void climateFailed(const char *why, bool connected) {
 
 void fetchClimate() {
   if (climateIp == IPAddress()) climateIp = MDNS.queryHost(CLIMATE_HOST, 2000);
+  if (climateIp == IPAddress() && WiFi.localIP()[2] == 50) climateIp = IPAddress(192, 168, 50, 35);
   if (climateIp == IPAddress()) {
     climateFailed("not_found", false);
     Serial.println("온습도 보드를 찾지 못했어요");
@@ -719,10 +724,132 @@ void handleRoot() {
   web.send(200, "text/plain; charset=utf-8", "Hero's SmartFarm 보드 (v2). 지금 값: /api/data\n");
 }
 
+// ---------- Wi-Fi 웹 업로드 (POST /update) ----------
+// 서버에서 펌웨어(.ino.bin)를 HTTP로 올린다. 공유기 임시 규칙 없이 이미 열린 80번으로 된다.
+// 인증: Basic 사용자 "ota" + OTA_PASSWORD(ArduinoOTA와 같은 비밀번호), 그리고
+// X-Requested-With: farm-ota 헤더(다른 웹페이지가 브라우저 로그인을 빌려 올리지 못하게).
+// 이미지 첫 바이트(0xE9)와 칩 ID(ESP32 = 0)를 확인하고, 부트로더가 한 번 더 검사한다.
+// 올리는 동안 펌프를 끄고 LCD에 표시한다. GET /update 는 빌드 시각만 알려 준다.
+const char WEB_OTA_USER[] = "ota";
+const char WEB_OTA_HDR[] = "X-Requested-With";
+const char WEB_OTA_HDR_VALUE[] = "farm-ota";
+const uint16_t WEB_OTA_CHIP_ID = 0;   // ESP32 (ESP32-D0WD)
+
+bool webOtaAuthOk = false;
+bool webOtaHeaderChecked = false;
+bool webOtaImageOk = false;
+String webOtaError;
+
+bool webOtaAuthorized() {
+  return otaEnabled()
+      && web.header(WEB_OTA_HDR) == WEB_OTA_HDR_VALUE
+      && web.authenticate(WEB_OTA_USER, OTA_PASSWORD);
+}
+
+void webOtaFail(const String& why) {
+  if (webOtaError.length() == 0) webOtaError = why;
+  Update.abort();
+}
+
+void handleWebOtaInfo() {
+  web.send(200, "text/plain", "web-ota ready, built " __DATE__ " " __TIME__ "\n");
+}
+
+void handleWebOtaDone() {
+  const bool authed = webOtaAuthOk && webOtaAuthorized();
+  const bool ok = authed && webOtaImageOk && webOtaError.length() == 0;
+  const String why = webOtaError.length() ? webOtaError : String("no image");
+  webOtaAuthOk = false;
+  webOtaHeaderChecked = false;
+  webOtaImageOk = false;
+  webOtaError = "";
+
+  if (!authed) {
+    web.requestAuthentication();
+    return;
+  }
+  web.sendHeader("Connection", "close");
+  if (!ok) {
+    web.send(500, "text/plain", "FAIL: " + why + "\n");
+    lcdLine(0, "Upload failed");
+    return;
+  }
+  web.send(200, "text/plain", "OK, rebooting\n");
+  Serial.println("웹 업로드 완료, 다시 시작");
+  delay(500);
+  ESP.restart();
+}
+
+void handleWebOtaUpload() {
+  HTTPUpload& up = web.upload();
+
+  if (up.status == UPLOAD_FILE_START) {
+    webOtaHeaderChecked = false;
+    webOtaImageOk = false;
+    webOtaError = "";
+    webOtaAuthOk = webOtaAuthorized();
+    if (!webOtaAuthOk) {
+      webOtaError = "auth";
+      Serial.println("웹 업로드 인증 실패");
+      return;
+    }
+    pumpStop();
+    lcdLine(0, "Wi-Fi upload");
+    lcdLine(1, "do not unplug");
+    Serial.printf("웹 업로드 시작 %s\n", up.filename.c_str());
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN))
+      webOtaError = String("begin: ") + Update.errorString();
+    return;
+  }
+
+  if (!webOtaAuthOk) return;
+
+  if (up.status == UPLOAD_FILE_WRITE) {
+    if (webOtaError.length()) return;
+    if (!webOtaHeaderChecked) {
+      webOtaHeaderChecked = true;
+      if (up.currentSize < 16 || up.buf[0] != 0xE9) {
+        webOtaFail("not an app image");
+        return;
+      }
+      const uint16_t chip = up.buf[12] | (uint16_t(up.buf[13]) << 8);
+      if (chip != WEB_OTA_CHIP_ID) {
+        webOtaFail("wrong chip id " + String(chip));
+        return;
+      }
+    }
+    if (Update.write(up.buf, up.currentSize) != up.currentSize)
+      webOtaFail(String("write: ") + Update.errorString());
+    return;
+  }
+
+  if (up.status == UPLOAD_FILE_END) {
+    if (webOtaError.length()) return;
+    if (Update.end(true)) {
+      webOtaImageOk = true;
+      Serial.printf("웹 업로드 %u 바이트 OK\n", (unsigned)up.totalSize);
+    } else {
+      webOtaError = String("end: ") + Update.errorString();
+    }
+    return;
+  }
+
+  if (up.status == UPLOAD_FILE_ABORTED) {
+    webOtaFail("aborted");
+    Serial.println("웹 업로드 중단");
+  }
+}
+
 void startNetServices() {
   MDNS.begin(DEVICE_NAME);
   web.on("/", handleRoot);
   web.on("/api/data", handleApiData);
+  {
+    const char* otaHeaders[] = { WEB_OTA_HDR };
+    web.collectHeaders(otaHeaders, 1);
+  }
+  web.on("/update", HTTP_GET, handleWebOtaInfo);
+  web.on("/update", HTTP_POST, handleWebOtaDone, handleWebOtaUpload);
   web.begin();
   MDNS.addService("http", "tcp", 80);
   configTzTime("KST-9", "pool.ntp.org", "time.google.com");
@@ -757,7 +884,9 @@ void networkLoop() {
     }
   } else if (millis() - lastWifiTry >= WIFI_RETRY_MS) {
     WiFi.disconnect();
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    useFallbackWifi = !useFallbackWifi;
+    if (useFallbackWifi) WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    else WiFi.begin(WIFI_PRIMARY_SSID, WIFI_PRIMARY_PASSWORD);
     lastWifiTry = millis();
   }
 }

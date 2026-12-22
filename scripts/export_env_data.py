@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -124,6 +125,14 @@ def load_readings(db_path: Path) -> list[dict]:
     return rows
 
 
+PRIVATE_ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+
+def redact_addresses(text: str) -> str:
+    """The repo is public: keep home network addresses out of event messages."""
+    return PRIVATE_ADDRESS.sub("<주소>", text or "")
+
+
 def load_events(db_path: Path) -> list[dict]:
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -138,7 +147,7 @@ def load_events(db_path: Path) -> list[dict]:
             "ts_unix": r["ts"],
             "ts_kst": iso_kst(r["ts"]),
             "kind": r["kind"],
-            "message": r["message"],
+            "message": redact_addresses(r["message"]),
         }
         for r in cur.fetchall()
     ]
