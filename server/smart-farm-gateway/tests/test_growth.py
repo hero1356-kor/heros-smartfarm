@@ -83,6 +83,31 @@ class GrowthCheckTest(unittest.TestCase):
         other = growth_check.run(self.photos, self.cache, "0.0,0.0,0.5,0.5;0.5,0.0,0.5,0.5")
         self.assertEqual(other["points"][0]["pots"], [0, 0])
 
+    def shares(self, leaf, soil, side=20):
+        im = Image.new("RGB", (200, 200), soil)
+        ImageDraw.Draw(im).rectangle((20, 120, 20 + side - 1, 120 + side - 1), fill=leaf)
+        return growth_check.green_share(im, (0.0, 0.5, 0.5, 0.5))[0]
+
+    def test_the_same_leaf_counts_the_same_in_dim_and_bright_light(self):
+        """12/21 어두운 조명의 짙은 잎(58,82,56)과 12/22 밝은 조명의 잎(97,119,56)은 예전 기준(+25)에서 다 빠졌다."""
+        dim = self.shares((58, 82, 56), (44, 40, 47))
+        bright = self.shares((97, 119, 56), (82, 66, 54))
+        self.assertAlmostEqual(dim, 4.0, delta=0.5)
+        self.assertAlmostEqual(bright, dim, delta=0.2)
+
+    def test_a_bluish_picture_does_not_lose_the_leaf(self):
+        self.assertAlmostEqual(self.shares((56, 86, 77), (40, 38, 54)), 4.0, delta=0.5)      # 12/20 18시처럼 푸른 화면
+
+    def test_soil_is_not_counted_even_in_a_very_blue_picture(self):
+        for soil in ((44, 40, 47), (82, 66, 54), (40, 38, 54), (30, 45, 80)):
+            self.assertEqual(self.shares(soil, soil), 0.0, soil)
+
+    def test_values_measured_with_the_old_method_are_measured_again(self):
+        frame(self.photos / "20261219-140000.jpg", 20, 20)
+        old_key = "0.0000,0.5000,0.5000,0.5000;0.5000,0.5000,0.5000,0.5000|12,14,16,18"
+        growth_check.save_cache(self.cache, old_key, {"20261219-140000.jpg": [0.001, 0.001]})
+        self.assertGreater(self.run_check()["points"][0]["pots"][0], 1)
+
     def test_bad_roi_text_is_refused(self):
         with self.assertRaises(ValueError):
             growth_check.parse_rois("1.5,0,1,1")

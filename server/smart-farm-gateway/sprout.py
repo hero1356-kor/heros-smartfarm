@@ -40,6 +40,8 @@ SAME_ROI = 0.75        # 두 영역이 이만큼 겹치면 같은 자리
 # 갑자기 크게 옮겨진 것만 한 번 알린다. 작은 어긋남은 기준 사진을 하루마다 새로 바꿔 따라간다 (12/21 웹캠 일치도 12/13 0.998 → 12/21 0.64)
 BIG_MATCH = 0.75       # 화분 밖 장면의 일치도가 이보다 낮으면 크게 옮긴 것
 BIG_SHIFT = 0.03       # 화분이 사진 가로의 이만큼 움직였으면 크게 옮긴 것
+OUTLINE_SAME = 0.55    # 윤곽선이 이만큼 겹치면 조명만 바뀐 것이고 카메라는 제자리다 (12/21~23 조명이 켜지고 꺼질 때마다 온 오탐)
+REBASE_BRIGHT = (30, 150)   # 기준 사진으로 쓸 화분 밝기. 소등 뒤 빨간 LED만 비친 사진(25)과 점등 직후 하얗게 날아간 사진은 쓰지 않는다
 REBASE_HOURS = 24      # 크게 옮기지 않았을 때 기준 사진을 새로 바꾸는 간격
 
 
@@ -323,7 +325,7 @@ class SproutWatch:
         if not last["ok"]:
             last["error"] = str(result.get("error") or "알 수 없는 오류")[:200]
         else:
-            last.update({k: result[k] for k in ("bright", "match", "moved") if k in result})
+            last.update({k: result[k] for k in ("bright", "match", "moved", "outline") if k in result})
             if not isinstance(result.get("bright"), (int, float)) or result["bright"] < BRIGHT_MIN:
                 last["skipped"] = "어두워서 건너뜀"
             elif baseline is None:
@@ -338,7 +340,7 @@ class SproutWatch:
             else:
                 self.state.update(moved=0, needs_roi=False, candidate_roi=None)
                 age = self._baseline_age_hours()
-                if age is None or age >= REBASE_HOURS:
+                if (age is None or age >= REBASE_HOURS) and REBASE_BRIGHT[0] <= result["bright"] <= REBASE_BRIGHT[1]:
                     shutil.copyfile(frame, self.baseline)
                     self.state["baseline_at"] = self._stamp()
                     last["refreshed"] = "기준 사진을 새로 바꿈"
@@ -347,6 +349,9 @@ class SproutWatch:
     @staticmethod
     def _big_move(result):
         """싹을 확인한 뒤의 위치 감시: 크게 옮긴 것인지. 작은 어긋남(moved만 켜진 것)은 크게 보지 않는다."""
+        outline = result.get("outline")
+        if isinstance(outline, (int, float)) and outline >= OUTLINE_SAME:
+            return False
         match = result.get("match")
         if isinstance(match, (int, float)) and match < BIG_MATCH:
             return True

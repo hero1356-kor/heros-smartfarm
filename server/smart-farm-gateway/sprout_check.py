@@ -72,6 +72,8 @@ MAX_SHIFT = 0.09                             # 맞춰 볼 이동 범위 (사진 
 MATCH_MIN = 0.90
 SHIFT_LIMIT = 0.01
 MATCH_SIDE = 128
+OUTLINE_SIDE = 160                           # 윤곽선 비교: 긴 변을 이 크기로 줄인다
+OUTLINE_NEAR = 6                             # 윤곽선 세기를 나눌 둘레 평균의 반지름
 
 
 PALE_SETTINGS = ("PALE_MIN", "PALE_RED", "PALE_BRIGHT", "PALE_DIFF")   # FARM_PALE_MIN처럼 카메라·화분마다 바꿀 수 있다
@@ -262,6 +264,61 @@ def scene_match(frame, baseline, shift, exclude):
     return top / bottom if bottom > count * 4 else None   # 밋밋한 장면(상관을 잴 무늬가 없음)은 판단하지 않는다
 
 
+def outlines(image):
+    """밝기 변화가 큰 자리(윤곽선)의 지도. 둘레 평균으로 나눠 조명의 밝기·색이 달라도 비슷한 값이 되게 한다."""
+    from PIL import Image
+    scale = OUTLINE_SIDE / max(image.size)
+    small = image.convert("L").resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.BOX)
+    w, h = small.size
+    p = small.load()
+    edge = [[0.0] * w for _ in range(h)]
+    total = [[0.0] * (w + 1) for _ in range(h + 1)]
+    for y in range(h):
+        row = 0.0
+        for x in range(w):
+            if 0 < x < w - 1 and 0 < y < h - 1:
+                edge[y][x] = abs(p[x + 1, y] - p[x - 1, y]) + abs(p[x, y + 1] - p[x, y - 1])
+            row += edge[y][x]
+            total[y + 1][x + 1] = total[y][x + 1] + row
+    for y in range(h):
+        top, bottom = max(0, y - OUTLINE_NEAR), min(h, y + OUTLINE_NEAR + 1)
+        for x in range(w):
+            left, right = max(0, x - OUTLINE_NEAR), min(w, x + OUTLINE_NEAR + 1)
+            mean = (total[bottom][right] - total[top][right] - total[bottom][left] + total[top][left]) / ((bottom - top) * (right - left))
+            edge[y][x] = min(3.0, edge[y][x] / (mean + 4))
+    return edge, w, h
+
+
+def outline_match(frame, baseline, exclude):
+    """카메라가 제자리인지: 옮기지 않고(1점 이내) 겹쳐 본 윤곽선의 상관계수. 무늬가 없으면 None.
+    12/21~23 아이폰: 제자리면 조명이 켜지거나 꺼져도 0.61 이상, 가로의 3%를 옮기거나 3도 기울이면 0.39 이하."""
+    if frame.size != baseline.size:
+        return None
+    now, w, h = outlines(frame)
+    before, _, _ = outlines(baseline)
+    keep = [(x, y) for y in range(2, h - 2) for x in range(2, w - 2)
+            if not any(((x / w - r[0]) / (r[2] * 1.05)) ** 2 + ((y / h - r[1]) / (r[3] * 1.05)) ** 2 <= 1 for r in exclude)]
+    best = None
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            n = len(keep)
+            sa = sb = aa = bb = ab = 0.0
+            for x, y in keep:
+                a, b = now[y + dy][x + dx], before[y][x]
+                sa += a
+                sb += b
+                aa += a * a
+                bb += b * b
+                ab += a * b
+            if not n:
+                return None
+            va, vb = aa - sa * sa / n, bb - sb * sb / n
+            if va > n * 0.01 and vb > n * 0.01:
+                value = (ab - sa * sb / n) / (va * vb) ** 0.5
+                best = value if best is None else max(best, value)
+    return best
+
+
 def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, other=None):
     """anchor: 위치를 맞출 때 쓸 영역 (꽃은 화분 테두리). 없으면 roi로 맞춘다. other: 같은 사진에 있는 다른 화분의 흙."""
     threshold = {"red": FLOWER_SAT_MIN, "pale": PALE_MIN}.get(mode, GREEN_MIN)
@@ -295,7 +352,7 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
     smallest = BLOB_MIN[mode]
     if blob_ratio and mode != "red":                # 화분이 크게 찍히면 싹도 크게 찍힌다
         smallest = max(smallest, round(blob_ratio * len(now)))
-    match = None
+    match = outline = None
     moved_camera = False
     if baseline is not None:
         soil = anchor or roi
@@ -307,6 +364,8 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
         scores = [scene_match(frame, baseline, offset, exclude) for offset in {(shift_x, shift_y), (0, 0)}]
         match = max((v for v in scores if v is not None), default=None)
         moved_camera = (match is not None and match < MATCH_MIN) or max(abs(shift_x), abs(shift_y)) >= SHIFT_LIMIT * width
+        if moved_camera:                               # 옮겨진 것 같을 때만 잰다: 조명만 바뀐 것인지 가려내는 값
+            outline = outline_match(frame, baseline, exclude)
     found = []
     for group in blobs(new):
         if len(group) < smallest:
@@ -330,6 +389,7 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
         "roi_px": len(now),
         "shift": [shift_x, shift_y],
         "match": None if match is None else round(match, 3),
+        "outline": None if outline is None else round(outline, 3),
         "moved": moved_camera,
         "size": [width, height],
         "blob_min": smallest,

@@ -424,6 +424,17 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(w.status()["last"].get("refreshed"), "기준 사진을 새로 바꿈")
         self.assertEqual(notes, [])
 
+    def test_a_bad_exposure_does_not_become_the_new_baseline(self):
+        """소등 뒤 빨간 LED만 비친 사진(밝기 25)이나 하얗게 날아간 사진은 하루가 지나도 기준으로 삼지 않는다."""
+        notes, clock = [], [datetime(2026, 12, 5, 9, 0)]
+        w = self.detected_watch(notes, clock)
+        before = w.status()["baseline_at"]
+        clock[0] += timedelta(hours=25)
+        for bright in (26, 230):
+            self.results = [{"ok": True, "bright": bright, "match": 0.95, "moved": False, "shift": [0, 0], "size": [1600, 1200]}]
+            w.check(self.frame, "2026-11-29")
+            self.assertEqual(w.status()["baseline_at"], before)
+
     def test_a_big_shift_alone_is_reported_once(self):
         notes, clock = [], [datetime(2026, 12, 5, 9, 0)]
         w = self.detected_watch(notes, clock)

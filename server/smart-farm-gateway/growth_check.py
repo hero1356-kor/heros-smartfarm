@@ -10,6 +10,7 @@
 import json
 import os
 import re
+import statistics
 import sys
 from pathlib import Path
 
@@ -17,8 +18,14 @@ FRAME = re.compile(r"^(\d{8})-(\d{2})(\d{2})(\d{2})\.jpg$")
 HOURS = (12, 14, 16, 18)     # 이 시각 정각 사진만 잰다
 LIT_MIN = 25                 # 화분 영역 평균 밝기가 이보다 낮으면 조명이 꺼진 것으로 본다 (sprout.py BRIGHT_MIN과 같은 기준)
 SCALE = 2                    # 가로세로를 이만큼 줄여서 센다 (비율이라 결과는 같다)
-GREEN_GAP = 25               # 초록이 빨강·파랑보다 이만큼 커야 잎으로 본다
-GREEN_MIN = 70
+# 잎은 밝기가 아니라 색 비율로 고른다. 밝기 차이로 고르면 잎이 짙어지거나 조명이 바뀔 때 다 자란 잎도 빠진다
+# (12/17~12/21 왼쪽 화분: 잎은 약 2배가 됐는데 예전 기준으로는 0.12%에 머물렀다)
+GREEN_RED = 1.10             # 초록이 빨강의 이 배수보다 커야 한다
+GREEN_BLUE = 1.15            # 초록이 파랑의 이 배수보다 커야 한다
+GREEN_MIN = 40               # 이보다 어두운 점은 색을 믿을 수 없어 뺀다
+CAST_MAX = 1.25              # 흙의 파랑/빨강이 이보다 크면 화면 전체가 푸른 것 (12/20 18시 1.38). 넘는 만큼 파랑을 줄여서 본다
+CAST_FIX_MIN = 0.88          # 파랑을 이 아래로는 줄이지 않는다 (더 줄이면 싹이 나기 전 흙도 초록으로 센다, 12/13 사진)
+METHOD = "ratio1"            # 재는 방법이 바뀌면 이 값도 바꾼다. 캐시를 버리고 지난 사진을 모두 다시 잰다
 
 
 def parse_rois(text):
@@ -50,7 +57,9 @@ def green_share(image, roi):
     pixels = list(crop.getdata())
     if not pixels:
         return 0.0, 0.0
-    green = sum(1 for r, g, b in pixels if g > r + GREEN_GAP and g > b + GREEN_GAP and g > GREEN_MIN)
+    cast = statistics.median(p[2] for p in pixels) / max(1, statistics.median(p[0] for p in pixels))
+    blue = GREEN_BLUE * (max(CAST_FIX_MIN, CAST_MAX / cast) if cast > CAST_MAX else 1.0)
+    green = sum(1 for r, g, b in pixels if g > GREEN_MIN and g > GREEN_RED * r and g > blue * b)
     luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / len(pixels)
     return 100.0 * green / len(pixels), luma
 
@@ -86,7 +95,7 @@ def run(directory, cache_path, roi_text):
     rois = parse_rois(roi_text)
     if not rois:
         raise ValueError("화분 영역이 없어요")
-    key = ";".join("%.4f,%.4f,%.4f,%.4f" % r for r in rois) + "|" + ",".join(str(h) for h in HOURS)   # 영역이 바뀌면 처음부터 다시 잰다
+    key = ";".join("%.4f,%.4f,%.4f,%.4f" % r for r in rois) + "|" + ",".join(str(h) for h in HOURS) + "|" + METHOD   # 영역이나 재는 방법이 바뀌면 처음부터 다시 잰다
     frames = load_cache(cache_path, key)
     names = sorted(p.name for p in Path(directory).iterdir() if p.is_file() and wanted(p.name))
     changed = False
