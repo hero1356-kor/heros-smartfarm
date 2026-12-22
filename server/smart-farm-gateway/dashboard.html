@@ -275,8 +275,10 @@
   .legend { display: flex; flex-wrap: wrap; gap: 2px var(--s3); align-items: center; margin: 0 0 var(--s1); color: var(--muted); font-size: var(--fs-xs); }
   .legend b { font-weight: 700; color: var(--ink-2); }
   .legend .sw { width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-  canvas.chart { width: 100%; height: 180px; display: block; }
+  canvas.chart { width: 100%; height: 210px; display: block; }
   .empty { color: var(--muted); font-size: var(--fs-sm); padding: 24px 0; text-align: center; }
+  .chart-reset { position: absolute; right: 6px; top: 4px; z-index: 2; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line, #444); background: rgba(20,20,20,.82); color: var(--ink-2, #ddd); font: 600 var(--fs-xs)/1.3 var(--sans); cursor: pointer; }
+  .chart-reset[hidden] { display: none; }
 
   .events { margin: 0; }
   .events ol { list-style: none; margin: 0; padding: 0; overflow: hidden; }
@@ -1255,16 +1257,39 @@
   function seriesPoints(rows, key) {
     return rows.filter((r) => has(r[key])).map((r) => [r.ts, Number(r[key])]);
   }
+  const zoomEls = new Set();   // 확대 상태를 가진 그래프들(기간 버튼을 누르면 모두 원래대로)
   function paintChart(el, spec) {
+    el._spec = spec;
     const series = (spec.series || []).filter((s) => s.points.length >= 2);
-    if (!series.length) { el.innerHTML = '<div class="empty">아직 기록이 없어요</div>'; return; }
-    const canvas = document.createElement('canvas');
-    canvas.className = 'chart';
-    canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', spec.label || '그래프');
-    el.replaceChildren(canvas);
+    if (!series.length) { el.innerHTML = '<div class="empty">아직 기록이 없어요</div>'; el._ready = false; return; }
+    if (!el._ready || !el.contains(el._base)) {
+      const base = document.createElement('canvas');
+      base.className = 'chart';
+      base.setAttribute('role', 'img');
+      const over = document.createElement('canvas');
+      over.setAttribute('aria-hidden', 'true');
+      over.style.cssText = 'position:absolute;left:0;top:0;width:100%;touch-action:pan-y;cursor:crosshair';
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'chart-reset';
+      reset.textContent = '확대 해제';
+      reset.hidden = true;
+      reset.addEventListener('click', () => { el._view = null; renderChart(el); });
+      el.style.position = 'relative';
+      el.replaceChildren(base, over, reset);
+      el._base = base; el._over = over; el._reset = reset; el._ready = true;
+      zoomEls.add(el);
+      bindGestures(el);
+    }
+    el._base.setAttribute('aria-label', spec.label || '그래프');
+    renderChart(el);
+  }
+  function renderChart(el) {
+    const spec = el._spec;
+    const series = spec.series.filter((s) => s.points.length >= 2);
+    const canvas = el._base;
     const width = Math.max(280, canvas.clientWidth || el.clientWidth || 280);
-    const height = 240;
+    const height = 210;   // CSS canvas.chart 높이와 같아야 글자가 눌리지 않는다
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
@@ -1275,18 +1300,28 @@
     const graphWidth = Math.max(1, width - left - right);
     const graphHeight = Math.max(1, height - top - bottom);
     const ink = spec.ink || '#B0AEA5';
+    const times = series.flatMap((s) => s.points.map((p) => p[0]));
+    const T0 = Math.min(...times), T1 = Math.max(...times);
+    let view = el._view;
+    if (view && (view[1] <= T0 || view[0] >= T1 || view[1] - view[0] >= T1 - T0 - 1)) view = el._view = null;
+    const t0 = view ? Math.max(T0, view[0]) : T0;
+    const t1 = view ? Math.min(T1, view[1]) : T1;
+    const span = Math.max(1, t1 - t0);
+    el._reset.hidden = !view;
+    const inView = (p) => p[0] >= t0 - span * 0.02 && p[0] <= t1 + span * 0.02;
+    const valuesOf = (list) => {
+      const seen = list.flatMap((s) => s.points.filter(inView).map((p) => p[1]));
+      return seen.length ? seen : list.flatMap((s) => s.points.map((p) => p[1]));   // 보이는 구간 기준으로 세로 눈금을 잡는다
+    };
     const leftSeries = series.filter((s) => s.side !== 'right');
     const rightSeries = series.filter((s) => s.side === 'right');
-    const leftValues = (leftSeries.length ? leftSeries : [series[0]]).flatMap((s) => s.points.map((p) => p[1]));
-    const rightValues = rightSeries.flatMap((s) => s.points.map((p) => p[1]));
+    const leftValues = valuesOf(leftSeries.length ? leftSeries : [series[0]]);
+    const rightValues = valuesOf(rightSeries);
     if (spec.line && Number.isFinite(spec.line.value)) {
       (spec.line.side === 'right' ? rightValues : leftValues).push(spec.line.value);
     }
     const leftAxis = axisFor(leftValues, graphHeight, series.find((s) => s.side !== 'right') || series[0]);
     const rightAxis = rightSeries.length ? axisFor(rightValues, graphHeight, rightSeries[0]) : null;
-    const times = series.flatMap((s) => s.points.map((p) => p[0]));
-    const t0 = Math.min(...times), t1 = Math.max(...times);
-    const span = Math.max(1, t1 - t0);
     const yOf = (value, axis) => top + (axis.max - value) / (axis.max - axis.min) * graphHeight;
     const xOf = (ts) => left + graphWidth * (ts - t0) / span;
     ctx.clearRect(0, 0, width, height);
@@ -1368,77 +1403,178 @@
       ctx.fill();
     });
     ctx.restore();
-    attachScrub(el, { canvas, width, height, left, top, graphWidth, graphHeight, series, leftAxis, rightAxis, t0, span, xOf, yOf, ink,
-                      unit: spec.unit || '', decimals: spec.decimals, label: spec.label || '' });
+    el._g = { width, height, left, top, graphWidth, graphHeight, series, leftAxis, rightAxis, t0, span, T0, T1, xOf, yOf, ink,
+              unit: spec.unit || '', decimals: spec.decimals };
+    const over = el._over;
+    over.style.height = `${canvas.clientHeight || height}px`;     // 바탕 그래프와 같은 크기로 겹친다
+    over.width = canvas.width;
+    over.height = canvas.height;
+    drawCursor(el);
   }
-  /* 그래프를 터치(또는 마우스)하면 그 시각의 값을 보여 주고, 옆으로 끌면 따라 움직인다. 세로로 끌면 페이지가 그대로 스크롤된다 */
-  function attachScrub(el, g) {
-    el.style.position = 'relative';
-    const over = document.createElement('canvas');
-    over.setAttribute('aria-hidden', 'true');
-    over.style.cssText = `position:absolute;left:0;top:0;width:100%;height:${g.canvas.clientHeight || g.height}px;touch-action:pan-y;cursor:crosshair`;   // 바탕 그래프와 같은 크기로 겹친다
-    over.width = g.canvas.width;
-    over.height = g.canvas.height;
-    el.appendChild(over);
+  /* 값 말풍선: 고른 시각의 점과 값을 겹친 캔버스에 그린다. 새로 그려도(자동 새로고침) 보던 자리를 유지한다 */
+  function drawCursor(el) {
+    const g = el._g, over = el._over;
     const ctx = over.getContext('2d');
     const dpr = over.width / g.width;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, g.width, g.height);
+    const ts = el._cursorTs;
+    if (ts === undefined || ts < g.t0 || ts > g.t0 + g.span) return;
     const fmt = (v) => {
       const d = g.decimals !== undefined ? g.decimals : (Math.abs(v) >= 100 ? 0 : 1);
       return Number(v).toFixed(d);
     };
-    const nearest = (points, ts) => {
+    const nearest = (points) => {
       let best = points[0];
       for (const p of points) if (Math.abs(p[0] - ts) < Math.abs(best[0] - ts)) best = p;
       return best;
     };
-    function draw(ts) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, g.width, g.height);
-      if (ts === undefined) return;
-      const picks = g.series.map((s) => ({ s, p: nearest(s.points, ts), axis: s.side === 'right' && g.rightAxis ? g.rightAxis : g.leftAxis }));
-      const x = g.xOf(picks[0].p[0]);
-      ctx.strokeStyle = withAlpha(g.ink, 0.7);
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.moveTo(x, g.top); ctx.lineTo(x, g.top + g.graphHeight); ctx.stroke();
-      ctx.setLineDash([]);
-      for (const { s, p, axis } of picks) {
-        const px = g.xOf(p[0]), py = g.yOf(p[1], axis);
-        ctx.fillStyle = '#fff';
-        ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = s.color;
-        ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+    const picks = g.series.map((s) => ({ s, p: nearest(s.points), axis: s.side === 'right' && g.rightAxis ? g.rightAxis : g.leftAxis }));
+    const x = g.xOf(picks[0].p[0]);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(g.left, 0, g.graphWidth, g.height); ctx.clip();
+    ctx.strokeStyle = withAlpha(g.ink, 0.7);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, g.top); ctx.lineTo(x, g.top + g.graphHeight); ctx.stroke();
+    ctx.setLineDash([]);
+    for (const { s, p, axis } of picks) {
+      const px = g.xOf(p[0]), py = g.yOf(p[1], axis);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = s.color;
+      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    const when = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(picks[0].p[0] * 1000));
+    const lines = [{ text: when, color: null }].concat(picks.map(({ s, p }) => ({ text: `${s.name ? s.name + ' ' : ''}${fmt(p[1])}${g.unit}`, color: s.color })));
+    ctx.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const lineH = 18, pad = 8;
+    const boxW = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + pad * 2 + 12;
+    const boxH = lines.length * lineH + pad;
+    const bx = x > g.width / 2 ? x - boxW - 10 : x + 10;
+    const by = g.top + 4;
+    ctx.fillStyle = 'rgba(20,20,20,0.92)';
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(bx, by, boxW, boxH, 8) : ctx.rect(bx, by, boxW, boxH); ctx.fill();
+    lines.forEach((l, i) => {
+      const y = by + pad / 2 + lineH * i + lineH / 2;
+      if (l.color) { ctx.fillStyle = l.color; ctx.beginPath(); ctx.arc(bx + pad + 3, y, 3.5, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#f4f2ea';
+      ctx.fillText(l.text, bx + pad + (l.color ? 12 : 0), y);
+    });
+  }
+  /* 터치·마우스 조작: 탭하면 값 보기, 값을 보는 중에 끌면 점이 따라 움직이고, 값이 없을 때 끌면 화면이 옆으로 움직인다.
+     두 손가락으로 벌리거나 오므리면 확대·축소, 두 번 탭하거나 '확대 해제'를 누르면 원래대로. 세로로 끌면 페이지가 스크롤된다.
+     마우스는 올리면 값, 끌면 이동, Ctrl(트랙패드 핀치)+휠은 확대·축소 */
+  function bindGestures(el) {
+    const over = el._over;
+    const pointers = new Map();
+    let mode = null, start = null, lastTap = null;
+    const geo = () => {
+      const g = el._g, rect = over.getBoundingClientRect();
+      const k = rect.width / g.width;
+      return { g, rect, k, left: rect.left + g.left * k, width: g.graphWidth * k };
+    };
+    const tsAt = (clientX) => {
+      const { g, left, width } = geo();
+      return g.t0 + g.span * Math.min(1, Math.max(0, (clientX - left) / width));
+    };
+    const minRange = () => Math.max(120, (el._g.T1 - el._g.T0) / 60);
+    function setView(a, b) {
+      const { T0, T1 } = el._g;
+      const range = Math.min(T1 - T0, Math.max(minRange(), b - a));
+      const s = Math.min(T1 - range, Math.max(T0, a));
+      el._view = range >= T1 - T0 - 1 ? null : [s, s + range];
+      renderChart(el);
+    }
+    const setCursor = (ts) => { el._cursorTs = ts; drawCursor(el); };
+    const reset = () => { el._view = null; renderChart(el); };
+    function pinchView(cx, factorRange) {
+      const { width, left } = geo();
+      const range = Math.min(el._g.T1 - el._g.T0, Math.max(minRange(), start.range * factorRange));
+      const ratio = Math.min(1, Math.max(0, (cx - left) / width));
+      setView(start.anchor - ratio * range, start.anchor - ratio * range + range);
+    }
+    function beginPinch() {
+      const [a, b] = [...pointers.values()];
+      const cx = (a.x + b.x) / 2;
+      mode = 'pinch';
+      el._cursorTs = undefined;
+      start = { dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), range: el._g.span, anchor: tsAt(cx) };
+    }
+    over.addEventListener('pointerdown', (e) => {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { over.setPointerCapture(e.pointerId); } catch (err) { /* 마우스가 아니면 없어도 된다 */ }
+      if (pointers.size === 2) { beginPinch(); return; }
+      if (pointers.size > 2) return;
+      const zoomed = !!el._view;
+      mode = e.pointerType === 'mouse' ? (zoomed ? 'pan' : 'cursor') : (el._cursorTs !== undefined ? 'cursor' : 'pan');
+      start = { x: e.clientX, y: e.clientY, t0: el._g.t0, span: el._g.span, moved: false };
+      if (e.pointerType === 'mouse' && mode === 'cursor') setCursor(tsAt(e.clientX));
+    });
+    over.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) {
+        if (e.pointerType === 'mouse') setCursor(tsAt(e.clientX));     // 마우스를 올리면 값
+        return;
       }
-      const when = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(picks[0].p[0] * 1000));
-      const lines = [{ text: when, color: null }].concat(picks.map(({ s, p }) => ({ text: `${s.name ? s.name + ' ' : ''}${fmt(p[1])}${g.unit}`, color: s.color })));
-      ctx.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = 'left';
-      const lineH = 18, pad = 8;
-      const boxW = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + pad * 2 + 12;
-      const boxH = lines.length * lineH + pad;
-      const bx = x > g.width / 2 ? x - boxW - 10 : x + 10;
-      const by = g.top + 4;
-      ctx.fillStyle = 'rgba(20,20,20,0.92)';
-      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(bx, by, boxW, boxH, 8) : ctx.rect(bx, by, boxW, boxH); ctx.fill();
-      lines.forEach((l, i) => {
-        const y = by + pad / 2 + lineH * i + lineH / 2;
-        if (l.color) { ctx.fillStyle = l.color; ctx.beginPath(); ctx.arc(bx + pad + 3, y, 3.5, 0, Math.PI * 2); ctx.fill(); }
-        ctx.fillStyle = '#f4f2ea';
-        ctx.fillText(l.text, bx + pad + (l.color ? 12 : 0), y);
-      });
-      el._cursorTs = ts;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (mode === 'pinch' && pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        pinchView((a.x + b.x) / 2, start.dist / dist);
+        return;
+      }
+      if (pointers.size !== 1 || !start || start.moved === undefined) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!start.moved && Math.hypot(dx, dy) < 8 && e.pointerType !== 'mouse') return;
+      start.moved = true;
+      if (mode === 'cursor') { setCursor(tsAt(e.clientX)); return; }
+      if (mode === 'pan') {
+        const { width } = geo();
+        const shift = -dx / width * start.span;
+        el._cursorTs = undefined;
+        setView(start.t0 + shift, start.t0 + shift + start.span);
+      }
+    });
+    function lift(e, cancelled) {
+      const wasMouse = e.pointerType === 'mouse';
+      const tap = !cancelled && pointers.size === 1 && mode !== 'pinch' && start && start.moved === false && !wasMouse;
+      pointers.delete(e.pointerId);
+      if (tap) {
+        const now = Date.now();
+        if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+          lastTap = null; el._cursorTs = undefined; reset();      // 두 번 탭하면 원래대로
+        } else {
+          lastTap = { t: now, x: e.clientX, y: e.clientY };
+          setCursor(tsAt(e.clientX));
+        }
+      }
+      if (pointers.size === 0) { mode = null; start = null; }
+      else if (pointers.size === 1) { mode = 'idle'; start = { moved: undefined }; }     // 핀치가 끝나도 남은 손가락이 튀지 않게
     }
-    function at(event) {
-      const rect = over.getBoundingClientRect();
-      const x = (event.clientX - rect.left) * (g.width / rect.width);
-      const clamped = Math.min(g.left + g.graphWidth, Math.max(g.left, x));
-      draw(g.t0 + g.span * (clamped - g.left) / g.graphWidth);
-    }
-    over.addEventListener('pointerdown', (e) => { try { over.setPointerCapture(e.pointerId); } catch (err) { /* 마우스가 아니면 없어도 된다 */ } at(e); });
-    over.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) at(e); });
-    over.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { el._cursorTs = undefined; draw(undefined); } });
-    if (el._cursorTs !== undefined) draw(el._cursorTs);      // 새로 그려도(자동 새로고침) 보던 자리를 유지한다
+    over.addEventListener('pointerup', (e) => lift(e, false));
+    over.addEventListener('pointercancel', (e) => lift(e, true));
+    over.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && !pointers.size) setCursor(undefined); });
+    over.addEventListener('dblclick', () => { el._cursorTs = undefined; reset(); });
+    over.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const g = el._g;
+        const factor = Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.01);
+        const anchor = tsAt(e.clientX);
+        const { width, left } = geo();
+        const ratio = Math.min(1, Math.max(0, (e.clientX - left) / width));
+        const range = Math.min(g.T1 - g.T0, Math.max(minRange(), g.span * factor));
+        setView(anchor - ratio * range, anchor - ratio * range + range);
+      } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && el._view) {
+        e.preventDefault();
+        const g = el._g, { width } = geo();
+        const shift = e.deltaX / width * g.span;
+        setView(g.t0 + shift, g.t0 + shift + g.span);
+      }
+    }, { passive: false });
   }
   let lastRowsForCharts = [];
   function drawCharts(rows) {
@@ -1865,6 +2001,7 @@
     const b = e.target.closest('button[data-h]');
     if (!b) return;
     hours = +b.dataset.h;
+    zoomEls.forEach((z) => { z._view = null; });      // 기간을 바꾸면 확대도 풀기
     $('range').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
     refresh();
   });
