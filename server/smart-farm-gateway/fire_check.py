@@ -16,6 +16,8 @@ Pillow가 있는 파이썬으로 실행한다 (게이트웨이 자체는 표준 
   피부, 흰 철망에 비친 노란 조명, 흙은 채도가 낮아 빠진다. 더 느슨한 기준(R 150 이상, R-B 60 이상)도 함께 본다.
 - 깜빡임: 어떤 사진에서는 불꽃색인데 다른 사진에서는 느슨한 기준에도 못 드는 점. 불꽃은 1초 사이에 모양과 밝기가 크게 변하고,
   빨간 전선, 노란 조명 띠, 빨간 상자는 가만히 있어서 이 점이 거의 없다. 카메라 노이즈는 센 기준과 느슨한 기준 사이에서만 흔들려 빠진다.
+  그리고 두 사진의 색이 뚜렷이 달라야 센다(FLICKER_RG, FLICKER_B). 카메라가 화면 전체의 밝기나 색(화이트밸런스)을 바꾼 것은 불꽃이 아니므로,
+  불꽃색이 아닌 자리에서 잰 전체 변화를 먼저 맞춘 뒤에도 달라야 한다.
 - 새로 생김: 기준 사진(한 시간쯤 전의 평소 모습)에서 불꽃색이 아니던 자리의 불꽃색. 기준 사진이 없거나 조명이 바뀌었으면 이 판단은 쓰지 않는다.
 - 조명이 바뀜(light_changed): 기준 사진 대비 전체 밝기가 크게 달라졌거나(LIGHT_RATIO), 빛 색이 크게 달라졌을 때(TINT_RATIO, 빨강/파랑 비율).
   아이폰은 자동 노출로 밝기를 맞춰 버려서 밝기만으로는 모른다. 2026-12-15 22:00 조명(흰 LED)이 꺼지고 실내등(주황)만 남았을 때
@@ -51,6 +53,11 @@ MERGE_GROW = 5                    # 깜빡이는 점과 새 점을 한 덩어리
 NEW_MIN = 6
 FLICKER_MIN = 6
 FLICKER_ALONE = 20
+FLICKER_RG = 30                   # 깜빡인 점은 두 사진에서 빨강이나 초록이 이만큼(0~255) 다르거나, 파랑이 FLICKER_B만큼 달라야 한다.
+FLICKER_B = 80                    # 2026-12-23 23:15 오탐: 조명이 꺼지고 주황 실내등만 켠 밤에 아이폰이 1초 사이 화이트밸런스를 바꿔 (빨강·초록 26 이하, 파랑만 30~60)
+                                  # 빨강 LED가 비친 바닥과 철망이 불꽃색 기준을 넘나들었다. 불꽃은 그 자리의 색 자체가 바뀐다
+FRAME_GAIN = (0.5, 2.0)           # 화면 전체의 밝기·색 변화는 채널마다 이 배수 안에서 맞춘다
+CALM_MIN = 0.3                    # 불꽃색이 아닌 자리가 화면의 이 비율보다 적으면 전체 변화를 재지 않는다 (맞추지 않고 그대로 비교)
 LIGHT_RATIO = (0.7, 1.4)          # 기준 사진 대비 전체 밝기가 이 범위를 벗어나면 조명이 켜지거나 꺼진 것
 TINT_RATIO = 2.0                  # 기준 사진 대비 빨강/파랑 비율이 이 배수 넘게 바뀌면 조명 색이 바뀐 것. 지난 타임랩스(한 시간 간격)에서
                                   # 조명 전환이 아닌 쌍은 1.2배 이하, 조명 전환은 2.4배 이상(12/15 22:00은 4.3배). 합성 연기(뿌연 빛 60%까지)는
@@ -139,6 +146,42 @@ def union(items):
     result = items[0]
     for item in items[1:]:
         result = ImageChops.lighter(result, item)
+    return result
+
+
+def differs(one, other):
+    """두 사진에서 색이 뚜렷이 다른 점 (빨강·초록 FLICKER_RG 이상, 또는 파랑 FLICKER_B 이상)."""
+    from PIL import ImageChops
+    bands = ImageChops.difference(one, other).split()
+    return union([band.point([255 if value >= limit else 0 for value in range(256)])
+                  for band, limit in zip(bands, (FLICKER_RG, FLICKER_RG, FLICKER_B))])
+
+
+def match(one, other, calm):
+    """one을 other와 같은 밝기·색으로 맞춘 사진. calm(불꽃색이 아닌 자리)의 채널별 평균 비율로 맞춘다."""
+    from PIL import ImageStat
+    if ImageStat.Stat(calm).mean[0] < 255 * CALM_MIN:
+        return one
+    table = []
+    for before, after in zip(ImageStat.Stat(one, calm).mean, ImageStat.Stat(other, calm).mean):
+        gain = min(FRAME_GAIN[1], max(FRAME_GAIN[0], (after + 4) / (before + 4)))
+        table += [min(255, round(value * gain)) for value in range(256)]
+    return one.point(table)
+
+
+def flickering(frames, seen):
+    """깜빡인 점: 한 장에서는 불꽃색인데 다른 장에서는 느슨하게 봐도 아니고, 화면 전체의 밝기·색 변화를 맞춘 뒤에도 색이 뚜렷이 다른 점."""
+    from PIL import Image, ImageChops
+    result = Image.new("L", frames[0].size, 0)
+    for one, (strict, one_loose, _) in zip(frames, seen):
+        for other, (_, other_loose, _) in zip(frames, seen):
+            points = ImageChops.darker(strict, ImageChops.invert(other_loose))
+            if points.getbbox():
+                points = ImageChops.darker(points, differs(one, other))
+            if points.getbbox():
+                calm = ImageChops.invert(ImageChops.lighter(one_loose, other_loose))
+                points = ImageChops.darker(points, differs(match(one, other, calm), other))
+            result = ImageChops.lighter(result, points)
     return result
 
 
@@ -236,8 +279,7 @@ def analyse(frames, baseline=None, limits=None):
     limits = limits or settings()
     seen = [masks(frame) for frame in frames]
     strict_any = union([s for s, _, _ in seen])
-    not_loose = union([ImageChops.invert(l) for _, l, _ in seen])
-    flicker = ImageChops.darker(strict_any, not_loose)
+    flicker = flickering(frames, seen)
     luma = seen[-1][2]
 
     base_luma, light_changed, color_changed, tint_ratio, new = None, False, False, None, None

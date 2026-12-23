@@ -28,6 +28,7 @@ Pillow가 있는 파이썬으로 실행한다 (게이트웨이 자체는 표준 
   G - B가 작아서 빠진다). 덩어리는 BLOB_MIN["pale"] 점부터. 12/13~14 아이폰 사진으로 맞췄다 (다른 곳 오탐 0)
 - 화분이나 카메라가 조금 움직여도 되게, 화분 둘레를 기준 사진과 맞춰 본 뒤(최대 ±MAX_SHIFT 비율) 타원을 그만큼 옮긴다.
   조명 아래에서 흙과 뒤쪽 검은 천의 색이 거의 같아 색으로 화분을 찾을 수는 없다. 대신 밝은 화분 테두리와 벽이 맞춰 보는 기준이 된다
+  불을 모두 꺼서 한쪽 사진만 어두우면 맞추지도, 카메라가 옮겨졌는지 비교하지도 않는다 (comparable)
 """
 
 import colorsys
@@ -74,6 +75,12 @@ SHIFT_LIMIT = 0.01
 MATCH_SIDE = 128
 OUTLINE_SIDE = 160                           # 윤곽선 비교: 긴 변을 이 크기로 줄인다
 OUTLINE_NEAR = 6                             # 윤곽선 세기를 나눌 둘레 평균의 반지름
+# 두 사진 중 하나만 어두우면(불을 모두 끔) 위치를 맞추거나 비교하지 않는다. 2026-12-23 23:50 아이폰 오탐: 작은 LED 불빛만 남은 화면(전체 밝기 13)에서
+# 화분 맞추기가 9% 빗나가 반짝이는 화분 벽을 흙으로 재는 바람에(밝기 26) 어두운 사진으로 건너뛰지 못했다. 이런 사진은 카메라가 제자리여도
+# 윤곽선 상관이 0.33까지 떨어져, 가로 3% 옮긴 것(0.41 이하)과 구분되지 않는다.
+# 전체 밝기 실측(12/14~24): 아이폰은 조명이나 실내등을 켜면 57 이상, 모두 끄면 12~28. 웹캠(합친 사진)은 켜도 32부터라 비율을 함께 본다.
+DARK_LUMA = 40                               # 사진 전체 평균 밝기(0~255)가 이보다 어둡고
+DARK_RATIO = 0.5                             # 다른 사진의 이 비율보다도 어두울 때
 
 
 PALE_SETTINGS = ("PALE_MIN", "PALE_RED", "PALE_BRIGHT", "PALE_DIFF")   # FARM_PALE_MIN처럼 카메라·화분마다 바꿀 수 있다
@@ -264,6 +271,17 @@ def scene_match(frame, baseline, shift, exclude):
     return top / bottom if bottom > count * 4 else None   # 밋밋한 장면(상관을 잴 무늬가 없음)은 판단하지 않는다
 
 
+def luma(image):
+    """사진 전체 평균 밝기(0~255)."""
+    return sum(image.convert("L").resize((64, 64)).getdata()) / 4096
+
+
+def comparable(one, other):
+    """두 사진의 위치를 비교할 수 있는지. 하나만 어두우면(불을 모두 끔) 보이는 윤곽이 달라 비교할 수 없다."""
+    dark, light = sorted((luma(one), luma(other)))
+    return dark >= DARK_LUMA or dark >= light * DARK_RATIO
+
+
 def outlines(image):
     """밝기 변화가 큰 자리(윤곽선)의 지도. 둘레 평균으로 나눠 조명의 밝기·색이 달라도 비슷한 값이 되게 한다."""
     from PIL import Image
@@ -325,7 +343,8 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
     diff = PALE_DIFF if mode == "pale" else DIFF_MIN
     floor = PALE_BRIGHT if mode == "pale" else 0
     shift_x = shift_y = 0
-    if baseline is not None:
+    lined_up = baseline is not None and comparable(frame, baseline)
+    if lined_up:
         shift_x, shift_y = find_shift(frame, baseline, anchor or roi)
     width, height = frame.size
     moved = (roi[0] + shift_x / width, roi[1] + shift_y / height, roi[2], roi[3])
@@ -354,7 +373,7 @@ def analyse(frame, baseline, roi, mode="green", anchor=None, blob_ratio=None, ot
         smallest = max(smallest, round(blob_ratio * len(now)))
     match = outline = None
     moved_camera = False
-    if baseline is not None:
+    if lined_up:
         soil = anchor or roi
         exclude = [soil, roi] if mode == "red" else [soil]
         if other:
