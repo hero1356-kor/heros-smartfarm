@@ -47,7 +47,7 @@ class WhiteBalanceTest(unittest.TestCase):
             self.assertGreater(result["new_px"], 500)       # 기준 사진과 색이 달라 바닥이 "새로 생긴 불꽃색"으로 보이는 것은 그대로다
 
     def test_without_the_color_difference_check_it_is_the_same_false_alarm(self):
-        with mock.patch.multiple(fire_check, FLICKER_RG=0, FLICKER_B=0):
+        with mock.patch.multiple(fire_check, FLICKER_RG=0, FLICKER_B=0, UNSTEADY=2):      # UNSTEADY는 뒤에 더한 조건이라 함께 끈다
             for frames in self.bursts:
                 self.assertTrue(fire_check.analyse(frames, self.base)["flame"])     # 실제 오탐을 그대로 재현한다
 

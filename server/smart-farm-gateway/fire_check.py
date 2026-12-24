@@ -18,6 +18,11 @@ Pillow가 있는 파이썬으로 실행한다 (게이트웨이 자체는 표준 
   빨간 전선, 노란 조명 띠, 빨간 상자는 가만히 있어서 이 점이 거의 없다. 카메라 노이즈는 센 기준과 느슨한 기준 사이에서만 흔들려 빠진다.
   그리고 두 사진의 색이 뚜렷이 달라야 센다(FLICKER_RG, FLICKER_B). 카메라가 화면 전체의 밝기나 색(화이트밸런스)을 바꾼 것은 불꽃이 아니므로,
   불꽃색이 아닌 자리에서 잰 전체 변화를 먼저 맞춘 뒤에도 달라야 한다.
+- 화면이 흔들림(unsteady): 불꽃색이 아닌 자리도 전체 변화를 맞춘 뒤에 색이 많이 다르면(UNSTEADY), 두 사진 사이에 카메라의 초점·노출이나
+  방 불빛이 바뀐 것이다. 초점이 바뀌면 화면이 2%쯤 커지거나 작아지고 흐려져서 철망이 통째로 옮겨 가고, 붉은 빛이 비친 곳이 깜빡인 것처럼 보인다.
+  흔들린 짝이 있으면 덩어리마다 증거를 더 본다(PROOF_MIN, PROOF_SHARE). 불꽃은 계속 깜빡이지만 카메라와 조명은 한두 번 바뀌고 만다.
+    흔들리지 않은 짝도 있으면: 그 짝에서도 깜빡여야 한다
+    모두 흔들렸으면: 바뀌었다가 되돌아온 점과 처음과 끝이 다른 점이 둘 다 있어야 하고, 기준 사진에 없던 불꽃색(PROOF_NEW)도 있어야 한다
 - 새로 생김: 기준 사진(한 시간쯤 전의 평소 모습)에서 불꽃색이 아니던 자리의 불꽃색. 기준 사진이 없거나 조명이 바뀌었으면 이 판단은 쓰지 않는다.
 - 조명이 바뀜(light_changed): 기준 사진 대비 전체 밝기가 크게 달라졌거나(LIGHT_RATIO), 빛 색이 크게 달라졌을 때(TINT_RATIO, 빨강/파랑 비율).
   아이폰은 자동 노출로 밝기를 맞춰 버려서 밝기만으로는 모른다. 2026-12-15 22:00 조명(흰 LED)이 꺼지고 실내등(주황)만 남았을 때
@@ -39,6 +44,7 @@ import json
 import math
 import os
 import sys
+from itertools import combinations
 from operator import mul
 
 LONG_SIDE = 320
@@ -56,6 +62,13 @@ FLICKER_ALONE = 20
 FLICKER_RG = 30                   # 깜빡인 점은 두 사진에서 빨강이나 초록이 이만큼(0~255) 다르거나, 파랑이 FLICKER_B만큼 달라야 한다.
 FLICKER_B = 80                    # 2026-12-23 23:15 오탐: 조명이 꺼지고 주황 실내등만 켠 밤에 아이폰이 1초 사이 화이트밸런스를 바꿔 (빨강·초록 26 이하, 파랑만 30~60)
                                   # 빨강 LED가 비친 바닥과 철망이 불꽃색 기준을 넘나들었다. 불꽃은 그 자리의 색 자체가 바뀐다
+UNSTEADY = 0.015                  # 불꽃색이 아닌 자리에서 전체 변화를 맞춘 뒤에도 색이 다른 점의 비율. 이 이상이면 두 사진 사이에 화면이 흔들린 것.
+                                  # 2026-12-24 22:36~22:44 어두운 방에서 아이폰이 초점과 노출을 다시 맞출 때 0.02~0.13이었고(화재 오탐, 조명 잠금),
+                                  # 가만히 있는 두 장은 대개 0.001 이하, 어둡고 노이즈가 많을 때도 0.01 이하였다
+PROOF_MIN = 3                     # 화면이 흔들린 때 덩어리 안에 있어야 하는 증거 점: 이만큼, 그리고 깜빡인 점의 PROOF_SHARE 이상.
+PROOF_SHARE = 0.10                # 흔들리지 않은 짝에서 깜빡인 점의 비율이 오탐은 0.07 이하, 합성 불꽃은 거의 0.28 이상이었다
+PROOF_NEW = 20                    # 세 장이 모두 흔들렸으면 새로 생긴 불꽃색도 이만큼 있어야 한다 (기준 사진이 있을 때).
+                                  # 그런 실제 사진을 섞은 31묶음에서 불꽃이 없는데 걸린 덩어리는 14점 이하, 합성 불꽃(높이 14점부터)은 85점 이상이었다
 FRAME_GAIN = (0.5, 2.0)           # 화면 전체의 밝기·색 변화는 채널마다 이 배수 안에서 맞춘다
 CALM_MIN = 0.3                    # 불꽃색이 아닌 자리가 화면의 이 비율보다 적으면 전체 변화를 재지 않는다 (맞추지 않고 그대로 비교)
 LIGHT_RATIO = (0.7, 1.4)          # 기준 사진 대비 전체 밝기가 이 범위를 벗어나면 조명이 켜지거나 꺼진 것
@@ -170,19 +183,34 @@ def match(one, other, calm):
 
 
 def flickering(frames, seen):
-    """깜빡인 점: 한 장에서는 불꽃색인데 다른 장에서는 느슨하게 봐도 아니고, 화면 전체의 밝기·색 변화를 맞춘 뒤에도 색이 뚜렷이 다른 점."""
-    from PIL import Image, ImageChops
-    result = Image.new("L", frames[0].size, 0)
-    for one, (strict, one_loose, _) in zip(frames, seen):
-        for other, (_, other_loose, _) in zip(frames, seen):
-            points = ImageChops.darker(strict, ImageChops.invert(other_loose))
+    """사진을 두 장씩 견준다. 돌려주는 값: ({(앞, 뒤): 깜빡인 점}, {(앞, 뒤): 흔들림}).
+    깜빡인 점: 한 장에서는 불꽃색인데 다른 장에서는 느슨하게 봐도 아니고, 화면 전체의 밝기·색 변화를 맞춘 뒤에도 색이 뚜렷이 다른 점.
+    흔들림: 불꽃색이 아닌 자리에서 전체 변화를 맞춘 뒤에도 색이 다른 점의 비율(0~1). 그런 자리가 너무 적으면 재지 않는다(0)."""
+    from PIL import Image, ImageChops, ImageStat
+    pairs, shakes = {}, {}
+    for i, j in combinations(range(len(frames)), 2):
+        calm = ImageChops.invert(ImageChops.lighter(seen[i][1], seen[j][1]))
+        pairs[i, j] = Image.new("L", frames[i].size, 0)
+        for one, other in ((i, j), (j, i)):
+            points = ImageChops.darker(seen[one][0], ImageChops.invert(seen[other][1]))
             if points.getbbox():
-                points = ImageChops.darker(points, differs(one, other))
+                points = ImageChops.darker(points, differs(frames[one], frames[other]))
             if points.getbbox():
-                calm = ImageChops.invert(ImageChops.lighter(one_loose, other_loose))
-                points = ImageChops.darker(points, differs(match(one, other, calm), other))
-            result = ImageChops.lighter(result, points)
-    return result
+                points = ImageChops.darker(points, differs(match(frames[one], frames[other], calm), frames[other]))
+            pairs[i, j] = ImageChops.lighter(pairs[i, j], points)
+        measured = ImageStat.Stat(calm).mean[0] >= 255 * CALM_MIN
+        shakes[i, j] = ImageStat.Stat(differs(match(frames[i], frames[j], calm), frames[j]), calm).mean[0] / 255 if measured else 0.0
+    return pairs, shakes
+
+
+def proofs(pairs, still, count):
+    """화면이 흔들린 때 불꽃이라면 덩어리마다 점이 있어야 하는 마스크들. still: 흔들리지 않은 짝."""
+    from PIL import ImageChops
+    if still:
+        return [union([pairs[pair] for pair in still])]
+    returned = [ImageChops.darker(ImageChops.darker(pairs[i, j], pairs[j, k]), ImageChops.invert(pairs[i, k]))
+                for i, j, k in combinations(range(count), 3)]
+    return [union(returned), pairs[0, count - 1]]
 
 
 def components(mask):
@@ -279,22 +307,29 @@ def analyse(frames, baseline=None, limits=None):
     limits = limits or settings()
     seen = [masks(frame) for frame in frames]
     strict_any = union([s for s, _, _ in seen])
-    flicker = flickering(frames, seen)
+    pairs, shakes = flickering(frames, seen)
+    flicker = union(list(pairs.values())) if pairs else strict_any.point([0] * 256)      # 사진이 한 장이면 깜빡임은 알 수 없다
+    still = [pair for pair, share in shakes.items() if share < UNSTEADY]
+    shaken = len(frames) >= 3 and len(still) < len(pairs)       # 두 장뿐이면 한 번 바뀐 것과 불꽃을 가릴 수 없어서 예전처럼 본다
+    evidence = [mask.tobytes() for mask in proofs(pairs, still, len(frames))] if shaken else []
     luma = seen[-1][2]
 
-    base_luma, light_changed, color_changed, tint_ratio, new = None, False, False, None, None
+    base_luma, light_changed, color_changed, tint_ratio, fresh, new = None, False, False, None, None, None
     if baseline is not None:
         base_strict, base_loose, base_luma = masks(baseline.resize(frames[0].size))
         ratio = (luma + 4) / (base_luma + 4)
         tint_ratio = math.exp(tint(frames[-1]) - tint(baseline))
         color_changed = not 1 / TINT_RATIO <= tint_ratio <= TINT_RATIO
         light_changed = color_changed or not LIGHT_RATIO[0] <= ratio <= LIGHT_RATIO[1]
+        fresh = ImageChops.darker(strict_any, ImageChops.invert(grow(base_loose, KNOWN_GROW)))
         if not light_changed:
-            new = ImageChops.darker(strict_any, ImageChops.invert(grow(base_loose, KNOWN_GROW)))
+            new = fresh
     candidates = flicker if new is None else ImageChops.lighter(flicker, new)
 
     width, height = candidates.size
     flicker_data, new_data = flicker.tobytes(), (new.tobytes() if new is not None else None)
+    # 세 장이 모두 흔들렸으면 새로 생긴 불꽃색도 있어야 한다. 조명이 바뀌어 new를 쓰지 않는 때도, 알림을 거르는 데는 쓴다
+    fresh_data = fresh.tobytes() if shaken and not still and fresh is not None else None
     blobs = []
     for points in components(grow(candidates, MERGE_GROW)):
         flicker_px = sum(1 for p in points if flicker_data[p])
@@ -302,6 +337,10 @@ def analyse(frames, baseline=None, limits=None):
         if flicker_px < limits["FLICKER_MIN"]:
             continue
         if new_px < limits["NEW_MIN"] and flicker_px < limits["FLICKER_ALONE"]:
+            continue
+        if any(sum(1 for p in points if proof[p]) < max(PROOF_MIN, PROOF_SHARE * flicker_px) for proof in evidence):
+            continue            # 초점·노출·방 불빛이 한두 번 바뀐 것이다
+        if fresh_data and sum(1 for p in points if fresh_data[p]) < PROOF_NEW:
             continue
         xs = [p % width for p in points]
         ys = [p // width for p in points]
@@ -326,6 +365,7 @@ def analyse(frames, baseline=None, limits=None):
             "tint": round(tint_ratio, 2) if tint_ratio is not None else None, "luma": round(luma, 1),
             "base_luma": round(base_luma, 1) if base_luma is not None else None,
             "new_px": sum(1 for v in new_data if v) if new_data else 0, "flicker_px": sum(1 for v in flicker_data if v),
+            "unsteady": round(max(shakes.values()), 3) if shakes else 0.0,
             "blobs": blobs[:5]}
 
 
