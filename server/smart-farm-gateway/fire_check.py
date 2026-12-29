@@ -84,9 +84,18 @@ HAZE_SCORE = 0.30                 # 구조 있는 블록 중 흐려진 비율
 HAZE_MIN_BLOCKS = 6               # 구조 있는 블록이 이보다 적으면 판단하지 않는다
 ALIGN_REACH = 3                   # 지금 사진을 평소 사진에 맞출 때 이만큼(점)까지 밀어 본다. 웹캠이 조금씩 움직여도 철망 무늬가 어긋나 연기로 보이지 않게
                                   # (2026-12-19 21:45 웹캠: 320점 사진에서 1점만 어긋나도 흐림 점수가 0.0 → 0.31)
-HAZE_DARK = 12                    # 전체 평균 밝기(0~255)가 이보다 어두우면 조명이 꺼진 것
+HAZE_DARK = 25                    # 전체 평균 밝기(0~255)가 이보다 어두우면 조명이 꺼진 것 (2026-12-30 00:01 luma 14.6 밤 노이즈 오탐으로 12->25 상향)
 HAZE_DARK_OTHER = 12              # 초록·파랑 평균 밝기가 이보다 어두우면(빨강 LED 빛만 남은 화면) 어두운 것으로 본다.
                                   # 2026-12-19 06:02 조명이 꺼진 새벽 화면(밝기 14, R 33 G 6 B 8)을 연기로 잘못 봤다. 조명 켠 화면은 G·B가 수십이다
+RELIGHT_SHIFT = 0.25              # 블록 평균 밝기가 이만큼(로그 비율, 약 28%) 넘게 밝아지거나 어두워지면 그 블록의 빛이 달라진 것
+RELIGHT_CONTRAST_UP = 1.15        # 블록 대비(표준편차)가 이 배수 넘게 커지면 대비가 살아난 것. 연기·흐림은 대비를 키우지 않는다
+RELIGHT_CLEAR_MIN = 6             # 흐려지지 않은 구조 블록이 이보다 적으면(화면 대부분이 흐려짐) 조명 재배치로 보지 않는다
+RELIGHT_CLEAR_FRAC = 0.50         # 흐려지지 않은 구조 블록 중 밝기가 달라진 비율이 이 이상이고
+RELIGHT_SHARPER = 4               # 그중 밝아지면서 대비까지 커진 블록이 이만큼 이상이며
+RELIGHT_DARKER = 3                # 구조 블록 중 어두워진 블록이 이만큼 이상이면, 연기가 아니라 방 조명·카메라 처리로 빛 분포가 바뀐 것
+                                  # 2026-12-29 22:25 아이폰: 22:16 조도 센서 65→38(방 조명 감소) 뒤 위쪽·화분은 밝아지고 대비가 커졌는데
+                                  # 가운데 철망은 어두워지고 대비가 줄어, 흐림 점수 0.458로 연기 오탐·조명 잠금이 났다.
+                                  # 전체 밝기비 1.27, 빛 색비 1.11이라 기존 조명 변화·색 변화 걸림돌에 걸리지 않았다.
 COMPARE_SIDE = 800                # 비교 사진 한 쪽의 긴 변
 MARK_COLOR = (0, 220, 255)        # 불꽃 위에서 눈에 띄도록 청록
 MARK_PAD = 0.03
@@ -301,6 +310,52 @@ def haze(now, base, limits=None):
     return result
 
 
+def relit(now, base):
+    """연기가 아니라 빛 분포가 바뀐 화면인지.
+    연기는 덮인 곳의 대비를 줄이고 어두운 곳을 밝히며, 덮이지 않은 곳은 그대로 두거나 노출만큼 고르게 바뀐다.
+    그래서 흐려지지 않은 구조 블록의 밝기가 제각각 크게 달라지고, 밝아지면서 대비까지 커진 블록과 어두워진 블록이 함께 있으면
+    방 조명이나 카메라 노출·잡음 제거가 바뀐 것으로 본다. 블록 통계는 haze()와 같은 40점 블록이다."""
+    width, height = now.size
+    cols, rows = width // HAZE_BLOCK, height // HAZE_BLOCK
+    if cols <= 0 or rows <= 0:
+        return False
+    gx, gy = list(base.convert("L").getdata()), list(now.convert("L").getdata())
+    count = HAZE_BLOCK * HAZE_BLOCK
+    clear = []
+    darker = 0
+    for row in range(rows):
+        for col in range(cols):
+            sx = sy = sxx = syy = sxy = 0
+            for y in range(row * HAZE_BLOCK, (row + 1) * HAZE_BLOCK):
+                start = y * width + col * HAZE_BLOCK
+                xs, ys = gx[start:start + HAZE_BLOCK], gy[start:start + HAZE_BLOCK]
+                sx += sum(xs)
+                sy += sum(ys)
+                sxx += sum(map(mul, xs, xs))
+                syy += sum(map(mul, ys, ys))
+                sxy += sum(map(mul, xs, ys))
+            mean_x, mean_y = sx / count, sy / count
+            var_x, var_y, cov = sxx / count - mean_x ** 2, syy / count - mean_y ** 2, sxy / count - mean_x * mean_y
+            if var_x < HAZE_STRUCT_STD ** 2:
+                continue
+            shift = math.log((mean_y + 4) / (mean_x + 4))
+            if shift < -RELIGHT_SHIFT:
+                darker += 1
+            hazed = False
+            if var_y > 0 and mean_y > 0:
+                slope = cov / var_x
+                veil = (mean_y - slope * mean_x) / mean_y
+                hazed = cov / (var_x * var_y) ** 0.5 >= HAZE_R_MIN and 0 < slope <= HAZE_A_MAX and veil >= HAZE_V_MIN
+            if not hazed:
+                contrast = ((max(var_y, 0) ** 0.5) + 1) / ((var_x ** 0.5) + 1)
+                clear.append((shift, contrast))
+    if len(clear) < RELIGHT_CLEAR_MIN:
+        return False
+    changed = sum(1 for shift, _ in clear if abs(shift) > RELIGHT_SHIFT)
+    sharper = sum(1 for shift, contrast in clear if shift > RELIGHT_SHIFT and contrast > RELIGHT_CONTRAST_UP)
+    return (changed / len(clear) >= RELIGHT_CLEAR_FRAC and sharper >= RELIGHT_SHARPER and darker >= RELIGHT_DARKER)
+
+
 def analyse(frames, baseline=None, limits=None):
     """frames: 같은 카메라의 사진(PIL) 목록. baseline: 평소 모습(PIL) 또는 None."""
     from PIL import ImageChops
@@ -360,6 +415,9 @@ def analyse(frames, baseline=None, limits=None):
         steady, moved = align(frames[-1], base_fit)
         smoke = haze(steady, base_fit, limits)
         smoke["shift"] = list(moved)
+        if smoke.get("smoke") and relit(steady, base_fit):
+            # 흐려 보여도, 덮이지 않은 곳까지 빛이 제각각 바뀌었으면 연기로 세지 않는다
+            smoke = dict(smoke, smoke=False, evaluated=False, skip="relight")
     return {"ok": True, "flame": bool(blobs), "smoke": bool(smoke.get("smoke")), "haze": {k: v for k, v in smoke.items() if k != "cells"},
             "light_changed": light_changed, "color_changed": color_changed,
             "tint": round(tint_ratio, 2) if tint_ratio is not None else None, "luma": round(luma, 1),

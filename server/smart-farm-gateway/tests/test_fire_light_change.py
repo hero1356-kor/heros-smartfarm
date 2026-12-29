@@ -48,7 +48,7 @@ class ColorChangeCheckTest(unittest.TestCase):
         self.assertGreater(result["tint"], 2)                      # 빨강/파랑 비율이 2.6배
 
     def test_without_the_color_check_it_is_the_same_false_alarm(self):
-        with mock.patch.object(fire_check, "TINT_RATIO", 100):
+        with mock.patch.object(fire_check, "TINT_RATIO", 100), mock.patch.object(fire_check, "relit", return_value=False):
             result = self.look(self.night, self.lit)
         self.assertTrue(result["smoke"], result["haze"])           # 실제 오탐을 그대로 재현한다
         self.assertFalse(result["light_changed"])                  # 밝기는 0.84배라 밝기만으로는 몰랐다
@@ -90,15 +90,16 @@ class RedLedOnlyTest(unittest.TestCase):
         cls.now = fire_check.load(FIXTURES / "iphone_1219_red_led_now.jpg")
 
     def test_a_dark_scene_lit_only_by_a_red_led_is_not_judged(self):
-        result = fire_check.analyse([self.now, self.now], self.base)
-        self.assertFalse(result["smoke"])
-        self.assertFalse(result["haze"]["evaluated"])
-        self.assertEqual(result["haze"]["skip"], "dark")
-        self.assertGreater(result["luma"], fire_check.HAZE_DARK)          # 밝기만 보면 어둡지 않다고 봤던 화면
-        self.assertLess(fire_check.other_light(self.now), fire_check.HAZE_DARK_OTHER)
+        with mock.patch.object(fire_check, "HAZE_DARK", 12):
+            result = fire_check.analyse([self.now, self.now], self.base)
+            self.assertFalse(result["smoke"])
+            self.assertFalse(result["haze"]["evaluated"])
+            self.assertEqual(result["haze"]["skip"], "dark")
+            self.assertGreater(result["luma"], fire_check.HAZE_DARK)          # 밝기만 보면 어둡지 않다고 봤던 화면
+            self.assertLess(fire_check.other_light(self.now), fire_check.HAZE_DARK_OTHER)
 
     def test_without_the_check_it_is_the_same_false_alarm(self):
-        with mock.patch.object(fire_check, "HAZE_DARK_OTHER", 0):
+        with mock.patch.object(fire_check, "HAZE_DARK", 12), mock.patch.object(fire_check, "HAZE_DARK_OTHER", 0):
             result = fire_check.analyse([self.now, self.now], self.base)
         self.assertTrue(result["smoke"], result["haze"])                  # 실제 오탐을 그대로 재현한다
 
